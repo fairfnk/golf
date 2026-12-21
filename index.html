@@ -80,7 +80,7 @@ th{color:var(--mute);font-weight:400;font-size:13px}
   <div class="row">
     <label><input type="checkbox" id="speak" checked> พูดผลหลังตี</label>
     <label><input type="checkbox" id="auto" checked> เล่นซ้ำอัตโนมัติ</label>
-    <label><input type="checkbox" id="lite"> โหมดลื่น (เร็วขึ้น แม่นน้อยลง ใช้เมื่อ fps ต่ำกว่า 15)</label>
+    <label><input type="checkbox" id="acc"> โหมดแม่น (ช้าลง ใช้เมื่อตัวเลขโมเดลเกิน 20/วิ)</label>
   </div>
   <h2>วงสวิงในรอบนี้</h2>
   <table><thead><tr><th>วง</th><th>จังหวะ</th><th>ขึ้น / ลง (วิ)</th><th>หัวขยับ</th><th>เข่าหลัง</th></tr></thead><tbody id="hist"><tr><td colspan="5" class="note" style="text-align:left">–</td></tr></tbody></table>
@@ -100,14 +100,6 @@ window.addEventListener('error',e=>window.__note('ข้อผิดพลาด
 window.addEventListener('unhandledrejection',e=>window.__note('ข้อผิดพลาด: '+(e.reason&&(e.reason.message||e.reason))));
 </script>
 <script>
-// the model comes from the jsDelivr CDN; if that fails, fall back to files next to this page
-window.MP_BASE='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/';
-window.poseReady=new Promise(ok=>{
-  const add=(src,onfail)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=()=>{window.__note('✓ '+src.split('/').pop()+(window.MP_BASE?' (CDN)':' (ไฟล์บนเว็บ)'));ok()};s.onerror=onfail;document.head.appendChild(s)};
-  add(window.MP_BASE+'pose.js',()=>{window.__note('✗ โหลดจาก CDN ไม่ได้ ลองไฟล์บนเว็บแทน');window.MP_BASE='';add('pose.js',()=>{window.__note('✗ pose.js ไม่มีบนเว็บ');ok()})});
-});
-</script>
-<script>
 {
 const $=id=>document.getElementById(id);
 const cam=$('cam'),ov=$('ov'),rp=$('rp'),stage=$('stage');
@@ -122,19 +114,26 @@ function chip(cls,t){$('chip').className='chip '+cls;$('chipText').textContent=t
 let pose=null,last=null,wake=null;
 // keep the screen on without waiting: some Safari versions never answer this request
 function keepAwake(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(w=>{wake=w}).catch(()=>{})}catch(_){}}
-// 1) load the model as soon as the page opens; 2) open the camera right on the tap (Safari needs a fresh tap)
-let ready=null;
+// MediaPipe Tasks Pose Landmarker on the CPU: the older GPU version froze Safari when fed a live camera
+const TV='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL={lite:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+  full:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'};
+let TVmod=null,files=null;
 async function loadModel(){
   $('go').disabled=true;$('go').textContent='กำลังโหลดโมเดล…';$('startMsg').textContent='ครั้งแรกประมาณ 15 MB รอสักครู่';
-  await window.poseReady;
-  if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วโหลดหน้าใหม่');
-  pose=new Pose({locateFile:f=>window.MP_BASE+f});
-  pose.setOptions({modelComplexity:$('lite').checked?0:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
-  pose.onResults(r=>{last=r});
+  const base=window.__TV||TV;
   const slow=setTimeout(()=>{$('startMsg').textContent='ยังโหลดไม่เสร็จหลัง 45 วินาที ดูรายการด้านล่างว่าค้างที่ไฟล์ไหน แล้วส่งภาพหน้าจอมาได้'},45000);
-  await pose.initialize();clearTimeout(slow);window.__note('✓ โมเดลพร้อม');
+  if(!TVmod){TVmod=await import(base+'/vision_bundle.mjs');window.__note('✓ vision_bundle.mjs')}
+  if(!files)files=await TVmod.FilesetResolver.forVisionTasks(base+'/wasm');
+  const kind=$('acc').checked?'full':'lite';
+  if(pose){try{pose.close()}catch(_){}}
+  pose=await TVmod.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:(window.__MODEL&&window.__MODEL[kind])||MODEL[kind],delegate:'CPU'},
+    runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:0.5,minPosePresenceConfidence:0.5,minTrackingConfidence:0.5});
+  clearTimeout(slow);window.__note('✓ โมเดลพร้อม ('+(kind==='full'?'แม่น':'เร็ว')+')');
   $('go').disabled=false;$('go').textContent='เริ่มกล้อง';$('startMsg').textContent='พร้อมแล้ว กดเริ่มกล้องได้เลย';
 }
+let lastTs=0;function detect(src){let ts=performance.now();if(ts<=lastTs)ts=lastTs+1;lastTs=ts;const r=pose.detectForVideo(src,ts);
+  return{poseLandmarks:r.landmarks&&r.landmarks[0],poseWorldLandmarks:r.worldLandmarks&&r.worldLandmarks[0]}}
 ready=loadModel().catch(e=>{$('go').textContent='โหลดใหม่';$('go').disabled=false;$('go').onclick=()=>location.reload();$('startMsg').textContent='โหลดโมเดลไม่สำเร็จ: '+(e&&e.message||e)});
 
 // open the camera: try the ultra-wide lens when asked, and get a portrait picture when the phone is upright
@@ -178,7 +177,7 @@ $('go').onclick=async()=>{
   }catch(e){$('go').disabled=false;window.__note('✗ กล้อง: '+(e&&(e.name+' '+e.message)));
     $('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง: แตะ aA ที่แถบที่อยู่ → การตั้งค่าเว็บไซต์ → กล้อง → อนุญาต แล้วกดเริ่มกล้องอีกครั้ง':'เปิดกล้องไม่สำเร็จ: '+(e&&e.message||e)+' ลองกดอีกครั้ง'}
 };
-$('lite').onchange=()=>{if(pose)pose.setOptions({modelComplexity:$('lite').checked?0:1})};
+$('acc').onchange=async()=>{if(!pose)return;const was=S.replay;S.paused=true;try{await loadModel()}catch(e){window.__note('✗ เปลี่ยนโมเดลไม่ได้: '+e.message)}S.paused=false;if($('start').style.display==='none'){$('go').textContent='เริ่มกล้อง'}};
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){keepAwake();}});
 
 // --- frame grabber for replay (small bitmaps)
@@ -187,11 +186,11 @@ function liveNote(t){$('live').textContent=t;$('live').style.display=t?'block':'
 let fpsN=0,fpsT=now();
 async function loop(){
   while(true){
-    if(cam.readyState>=2&&!S.replay){
+    if(cam.readyState>=2&&!S.replay&&!S.paused){
       let t;if(S.sim){S.simT+=1/30;if(S.simT>cam.duration-0.05){await new Promise(r=>setTimeout(r,200));continue}await new Promise(r=>{let a=false,b=false;const c=()=>{if(a&&b)r()};cam.onseeked=()=>{a=true;c();setTimeout(()=>{b=true;c()},250)};cam.requestVideoFrameCallback(()=>{b=true;c()});cam.currentTime=S.simT});t=S.simT}
       const vw=cam.videoWidth,vh=cam.videoHeight;if(!vw){await new Promise(r=>setTimeout(r,50));continue}
       const pw=480,ph=Math.round(pw*vh/vw);if(pc.width!==pw||pc.height!==ph){pc.width=pw;pc.height=ph}pcx.drawImage(cam,0,0,pw,ph);const src=D.raw?cam:pc;
-      const s0=performance.now();last=null;await pose.send({image:src});t=t??now();const r=last;
+      const s0=performance.now();const r=detect(src);t=t??now();await new Promise(r_=>setTimeout(r_,0));
       if(!S.first){S.first=true;window.__note('✓ วิเคราะห์เฟรมแรก '+Math.round(performance.now()-s0)+' ms');liveNote('')}
       const W=cam.videoWidth,H=cam.videoHeight,sw=270,sh=Math.round(sw*H/W);gc.width=sw;gc.height=sh;gx.drawImage(cam,0,0,sw,sh);
       let bmp=null;try{bmp=await createImageBitmap(gc)}catch(_){}
