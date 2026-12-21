@@ -40,7 +40,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
   <div class="seg" id="hand"><button data-v="R" aria-pressed="true">ตีขวา</button><button data-v="L">ตีซ้าย</button></div>
 </header>
 <div class="stage" id="stage">
-  <video id="cam" playsinline muted autoplay></video>
+  <video id="cam" playsinline muted autoplay style="position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
   <canvas id="ov"></canvas>
   <canvas id="rp"></canvas>
   <div class="chip" id="chip"><i></i><span id="chipText">กำลังเตรียม</span></div>
@@ -144,20 +144,22 @@ async function attach(st){
 }
 async function openCam(){
   const gum=v=>navigator.mediaDevices.getUserMedia({video:v,audio:false});
-  const portrait=innerHeight>innerWidth;
-  let base={facingMode:{ideal:S.facing==='user'?'user':'environment'}};
-  let st=await gum({...base,width:{ideal:1920},height:{ideal:1080}});
-  window.__note('✓ ได้ภาพจากกล้อง');
+  const fm=S.facing==='user'?'user':'environment';
+  let base={facingMode:{exact:fm}},st;
+  try{st=await gum({...base,width:{ideal:1920},height:{ideal:1080}})}catch(_){base={facingMode:fm};st=await gum({...base,width:{ideal:1920},height:{ideal:1080}})}
+  window.__note('✓ ได้ภาพจากกล้อง'+(fm==='user'?'หน้า':'หลัง'));
   if(S.facing==='wide'){
-    const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
-    const u=ds.find(d=>/ultra|อัลตร้า|อัลตรา|0\.5/i.test(d.label));
-    if(u){st.getTracks().forEach(t=>t.stop());base={deviceId:{exact:u.deviceId}};st=await gum({...base,width:{ideal:1920},height:{ideal:1080}});window.__note('✓ ใช้เลนส์มุมกว้าง')}
-    else window.__note('ไม่พบเลนส์มุมกว้าง ใช้กล้องหลังปกติ');
+    const tr=st.getVideoTracks()[0],cap=tr.getCapabilities?tr.getCapabilities():{};
+    if(cap.zoom&&cap.zoom.min<1){try{await tr.applyConstraints({advanced:[{zoom:cap.zoom.min}]});window.__note('✓ มุมกว้าง (ซูม '+cap.zoom.min+'x)')}catch(e){window.__note('ซูม 0.5x ไม่ได้: '+e.message)}}
+    else{
+      const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+      window.__note('กล้องในเครื่อง: '+ds.map(d=>d.label||'?').join(', '));
+      const u=ds.find(d=>/ultra|อัลตร|มุมกว้าง|0\.5/i.test(d.label)&&!/front|หน้า/i.test(d.label));
+      if(u){st.getTracks().forEach(t=>t.stop());base={deviceId:{exact:u.deviceId}};st=await gum({...base,width:{ideal:1920},height:{ideal:1080}});window.__note('✓ ใช้เลนส์มุมกว้าง')}
+      else window.__note('ไม่พบเลนส์มุมกว้าง ใช้กล้องหลังปกติ');
+    }
   }
   await attach(st);
-  if(portrait&&cam.videoWidth>cam.videoHeight){   // got a landscape picture: ask again the other way round
-    try{await attach(await gum({...base,width:{ideal:1080},height:{ideal:1920},aspectRatio:{ideal:9/16}}))}catch(_){}
-  }
   window.__note('✓ กล้องแสดงภาพ '+cam.videoWidth+'×'+cam.videoHeight);
 }
 $('go').onclick=async()=>{
@@ -205,8 +207,15 @@ function skeleton(g,l,x0,y0,w,h,col,mirror){
   for(const[a,b]of BONES){g.beginPath();g.moveTo(...P(a));g.lineTo(...P(b));g.stroke()}
   g.fillStyle='#fff';g.beginPath();g.arc(...P(0),5,0,7);g.fill();
 }
-function drawLive(f){const[g,W,H]=fit(ov);if(!f.l)return;const[x0,y0,w,h]=rectFor(W,H,cam.videoWidth,cam.videoHeight);
-  cam.style.transform=S.facing==='user'?'scaleX(-1)':'';skeleton(g,f.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',S.facing==='user')}
+let liveF=null;function drawLive(f){f.rt=now();liveF=f}
+function render(){
+  requestAnimationFrame(render);
+  if(S.replay||cam.readyState<2||!cam.videoWidth)return;
+  const[g,W,H]=fit(ov),vw=cam.videoWidth,vh=cam.videoHeight,[x0,y0,w,h]=rectFor(W,H,vw,vh),mir=S.facing==='user';
+  g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore();
+  if(liveF&&liveF.l&&now()-liveF.rt<0.5)skeleton(g,liveF.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',mir);
+}
+requestAnimationFrame(render);
 
 // --- swing detector: still at address → hands above shoulders → hands come down and settle
 const mid=(a,b)=>a.map((x,i)=>(x+b[i])/2),sub=(a,b)=>a.map((x,i)=>x-b[i]),len=a=>Math.hypot(...a);
