@@ -327,9 +327,44 @@ function summary(){
 function speak(r){try{const u=new SpeechSynthesisUtterance(`จังหวะ ${r.ratio.toFixed(1)} ต่อ หนึ่ง. หัวขยับ ${Math.round(r.head)} เซน`);u.lang='th-TH';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(_){}}
 
 // --- slow replay with skeleton and hand path
+function clubPath(frames,t0){
+  // หาหัวไม้จากส่วนที่ขยับไกลจากมือที่สุด ในระยะประมาณความยาวไม้
+  const out=[],SW=160;let prev=null,prevPt=null,cv,g;
+  for(const f of frames){
+    if(!f.l){prev=null;continue}
+    const bw=f.bmp.width,bh=f.bmp.height,sc=SW/bw,SH=Math.round(bh*sc);
+    if(!cv){cv=document.createElement('canvas');cv.width=SW;cv.height=SH;g=cv.getContext('2d',{willReadFrequently:true})}
+    g.drawImage(f.bmp,0,0,SW,SH);const d=g.getImageData(0,0,SW,SH).data,gray=new Uint8Array(SW*SH);
+    for(let i=0,j=0;j<gray.length;i+=4,j++)gray[j]=(d[i]*3+d[i+1]*6+d[i+2])/10;
+    if(prev&&f.t>=t0-0.05){
+      const L=f.l,hx=(L[15][0]+L[16][0])/2*SW,hy=(L[15][1]+L[16][1])/2*SH;
+      const tor=Math.hypot(((L[11][0]+L[12][0])-(L[23][0]+L[24][0]))/2*SW,((L[11][1]+L[12][1])-(L[23][1]+L[24][1]))/2*SH)||30;
+      const rmin=tor*0.9,rmax=tor*2.6,c=[];
+      for(let y=1;y<SH-1;y++)for(let x=1;x<SW-1;x++){const j=y*SW+x;if(Math.abs(gray[j]-prev[j])<28)continue;
+        const r=Math.hypot(x-hx,y-hy);if(r<rmin||r>rmax)continue;
+        // ไม่เอาส่วนลำตัวและขา
+        if(x>Math.min(L[23][0],L[24][0])*SW-4&&x<Math.max(L[23][0],L[24][0])*SW+4&&y>Math.min(L[11][1],L[12][1])*SH)continue;
+        let w=r;if(prevPt){const dd=Math.hypot(x-prevPt[0],y-prevPt[1]);w-=dd*0.5}c.push([w,x,y])}
+      if(c.length>=3){c.sort((a,b)=>b[0]-a[0]);const n=Math.max(3,Math.min(12,c.length>>3));let sx=0,sy=0;for(let i=0;i<n;i++){sx+=c[i][1];sy+=c[i][2]}
+        const pt=[sx/n,sy/n];if(!prevPt||Math.hypot(pt[0]-prevPt[0],pt[1]-prevPt[1])<tor*3.2){out.push({t:f.t,x:pt[0]/SW,y:pt[1]/SH});prevPt=pt}}
+    }
+    prev=gray;
+  }
+  // ปรับเส้นให้นุ่ม
+  return out.map((p,i)=>{const a=out[i-1]||p,b=out[i+1]||p;return{t:p.t,x:(a.x+2*p.x+b.x)/4,y:(a.y+2*p.y+b.y)/4}});
+}
+function drawClub(g,pts,tt,x0,y0,w,h,mir){
+  const P=pts.filter(p=>p.t<=tt).map(p=>[x0+(mir?1-p.x:p.x)*w,y0+p.y*h]);if(P.length<2)return;
+  g.save();g.lineCap='round';g.lineJoin='round';
+  for(const [col,lw] of [['#0008',9],['#ff3b30',5]]){g.strokeStyle=col;g.lineWidth=lw;g.beginPath();g.moveTo(P[0][0],P[0][1]);
+    for(let i=1;i<P.length-1;i++){const mx=(P[i][0]+P[i+1][0])/2,my=(P[i][1]+P[i+1][1])/2;g.quadraticCurveTo(P[i][0],P[i][1],mx,my)}
+    g.lineTo(P[P.length-1][0],P[P.length-1][1]);g.stroke()}
+  const e=P[P.length-1];g.fillStyle='#fff';g.beginPath();g.arc(e[0],e[1],6,0,7);g.fill();g.restore();
+}
 function startReplay(F,ph){
   stopReplay();const frames=F.filter(f=>f.bmp);if(frames.length<5)return;
   S.replay={frames,ph,F,i0:performance.now(),dur:(frames[frames.length-1].t-frames[0].t)*3,loops:0};
+  try{S.replay.club=clubPath(frames,F[ph.take].t)}catch(e){S.replay.club=[];window.__note&&__note('club '+e.message)}
   stage.classList.add('replaying');requestAnimationFrame(drawReplay);
 }
 function stopReplay(){if(S.replay){for(const f of S.replay.F){f.keep=false;if(f.bmp&&!S.buf.includes(f)){f.bmp.close();f.bmp=null}}}S.replay=null;stage.classList.remove('replaying')}
@@ -342,9 +377,11 @@ function drawReplay(){
   // hand path from takeaway
   const F=R.F,t0=F[R.ph.take].t;g.strokeStyle='#f5c400';g.lineWidth=4;g.lineJoin='round';g.beginPath();let s=false;
   for(const q of F){if(q.t<t0||q.t>tt||!q.l)continue;const x=x0+((mir?1-(q.l[15][0]+q.l[16][0])/2:(q.l[15][0]+q.l[16][0])/2))*w,y=y0+(q.l[15][1]+q.l[16][1])/2*h;s?g.lineTo(x,y):g.moveTo(x,y);s=true}g.stroke();
+  if(R.club&&R.club.length>=4)drawClub(g,R.club,tt,x0,y0,w,h,mir);
   if(f.l)skeleton(g,f.l,x0,y0,w,h,'#3ddc84',mir);
   const lab=tt<F[R.ph.take].t?'ตั้งท่า':tt<F[R.ph.top].t?'ขึ้นไม้':tt<F[R.ph.impact].t?'ลงไม้':'ส่งไม้';
-  g.fillStyle='#000b';g.fillRect(12,H-118,150,34);g.fillStyle='#fff';g.font='600 18px Kanit, sans-serif';g.fillText('เล่นซ้ำ 1/3 · '+lab,20,H-94);
+  g.fillStyle='#000b';g.fillRect(12,H-118,190,34);g.fillStyle='#fff';g.font='600 18px Kanit, sans-serif';g.fillText('เล่นซ้ำ 1/3 · '+lab,20,H-94);
+  g.fillStyle='#000b';g.fillRect(12,H-80,150,26);g.font='14px Kanit, sans-serif';g.fillStyle='#ff3b30';g.fillText('— หัวไม้',20,H-62);g.fillStyle='#f5c400';g.fillText('— มือ',90,H-62);
   if(R.loops<2)requestAnimationFrame(drawReplay);else setTimeout(()=>{if(S.replay===R)stopReplay()},1200);
 }
 $('again').onclick=()=>{if(S.replay){S.replay.loops=0;S.replay.i0=performance.now();requestAnimationFrame(drawReplay)}};
