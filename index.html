@@ -45,6 +45,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
   <canvas id="rp"></canvas>
   <div class="chip" id="chip"><i></i><span id="chipText">กำลังเตรียม</span></div>
   <div class="fps" id="fps"></div>
+  <div id="live" style="display:none;position:absolute;left:12px;right:12px;bottom:12px;padding:10px 12px;border-radius:12px;background:#000c;font-size:14px;white-space:pre-wrap"></div>
   <div class="rbar"><button class="ghost" id="again">เล่นซ้ำ</button><button class="ghost" id="close">กลับไปกล้อง</button></div>
   <div class="start" id="start">
     <b class="big" style="font-size:28px">วางมือถือให้นิ่ง เห็นทั้งตัว</b>
@@ -144,7 +145,10 @@ $('go').onclick=async()=>{
       await cam.play();window.__note('✓ กล้องแสดงภาพ '+cam.videoWidth+'×'+cam.videoHeight);
     }
     keepAwake();
-    $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');loop();
+    $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');liveNote('กำลังเริ่มวิเคราะห์เฟรมแรก…');
+    await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,80)));
+    setTimeout(()=>{if(!S.first)liveNote('วิเคราะห์เฟรมแรกยังไม่เสร็จหลัง 15 วินาที ลองเปิดโหมดลื่นแล้วโหลดหน้าใหม่ หรือส่งภาพหน้าจอมา\n'+window.__log.slice(-3).join('\n'))},15000);
+    loop();
   }catch(e){$('go').disabled=false;window.__note('✗ กล้อง: '+(e&&(e.name+' '+e.message)));
     $('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง: แตะ aA ที่แถบที่อยู่ → การตั้งค่าเว็บไซต์ → กล้อง → อนุญาต แล้วกดเริ่มกล้องอีกครั้ง':'เปิดกล้องไม่สำเร็จ: '+(e&&e.message||e)+' ลองกดอีกครั้ง'}
 };
@@ -152,13 +156,17 @@ $('lite').onchange=()=>{if(pose)pose.setOptions({modelComplexity:$('lite').check
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){keepAwake();}});
 
 // --- frame grabber for replay (small bitmaps)
-const gc=document.createElement('canvas'),gx=gc.getContext('2d');
+const gc=document.createElement('canvas'),gx=gc.getContext('2d'),pc=document.createElement('canvas'),pcx=pc.getContext('2d');
+function liveNote(t){$('live').textContent=t;$('live').style.display=t?'block':'none'}
 let fpsN=0,fpsT=now();
 async function loop(){
   while(true){
     if(cam.readyState>=2&&!S.replay){
       let t;if(S.sim){S.simT+=1/30;if(S.simT>cam.duration-0.05){await new Promise(r=>setTimeout(r,200));continue}await new Promise(r=>{let a=false,b=false;const c=()=>{if(a&&b)r()};cam.onseeked=()=>{a=true;c();setTimeout(()=>{b=true;c()},250)};cam.requestVideoFrameCallback(()=>{b=true;c()});cam.currentTime=S.simT});t=S.simT}
-      last=null;await pose.send({image:cam});t=t??now();const r=last;
+      const vw=cam.videoWidth,vh=cam.videoHeight;if(!vw){await new Promise(r=>setTimeout(r,50));continue}
+      const pw=480,ph=Math.round(pw*vh/vw);if(pc.width!==pw||pc.height!==ph){pc.width=pw;pc.height=ph}pcx.drawImage(cam,0,0,pw,ph);
+      const s0=performance.now();last=null;await pose.send({image:pc});t=t??now();const r=last;
+      if(!S.first){S.first=true;window.__note('✓ วิเคราะห์เฟรมแรก '+Math.round(performance.now()-s0)+' ms');liveNote('')}
       const W=cam.videoWidth,H=cam.videoHeight,sw=270,sh=Math.round(sw*H/W);gc.width=sw;gc.height=sh;gx.drawImage(cam,0,0,sw,sh);
       let bmp=null;try{bmp=await createImageBitmap(gc)}catch(_){}
       const f={t,bmp,l:r&&r.poseLandmarks?r.poseLandmarks.map(q=>[q.x,q.y,q.visibility]):null,w:r&&r.poseWorldLandmarks?r.poseWorldLandmarks.map(q=>[q.x,-q.y,-q.z]):null};
