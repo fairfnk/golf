@@ -117,6 +117,8 @@ function chip(cls,t){$('chip').className='chip '+cls;$('chipText').textContent=t
 
 // --- start camera + model
 let pose=null,last=null,wake=null;
+// keep the screen on without waiting: some Safari versions never answer this request
+function keepAwake(){try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(w=>{wake=w}).catch(()=>{})}catch(_){}}
 // 1) load the model as soon as the page opens; 2) open the camera right on the tap (Safari needs a fresh tap)
 let ready=null;
 async function loadModel(){
@@ -141,13 +143,13 @@ $('go').onclick=async()=>{
       await new Promise((ok,bad)=>{const t=setTimeout(()=>bad(new Error('กล้องไม่ส่งภาพมา')),8000);cam.onloadedmetadata=()=>{clearTimeout(t);ok()}});
       await cam.play();window.__note('✓ กล้องแสดงภาพ '+cam.videoWidth+'×'+cam.videoHeight);
     }
-    try{wake=await navigator.wakeLock.request('screen')}catch(_){}
+    keepAwake();
     $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');loop();
   }catch(e){$('go').disabled=false;window.__note('✗ กล้อง: '+(e&&(e.name+' '+e.message)));
     $('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง: แตะ aA ที่แถบที่อยู่ → การตั้งค่าเว็บไซต์ → กล้อง → อนุญาต แล้วกดเริ่มกล้องอีกครั้ง':'เปิดกล้องไม่สำเร็จ: '+(e&&e.message||e)+' ลองกดอีกครั้ง'}
 };
 $('lite').onchange=()=>{if(pose)pose.setOptions({modelComplexity:$('lite').checked?0:1})};
-document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){try{wake=await navigator.wakeLock.request('screen')}catch(_){}}});
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){keepAwake();}});
 
 // --- frame grabber for replay (small bitmaps)
 const gc=document.createElement('canvas'),gx=gc.getContext('2d');
