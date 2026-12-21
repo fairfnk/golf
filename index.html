@@ -110,25 +110,33 @@ function chip(cls,t){$('chip').className='chip '+cls;$('chipText').textContent=t
 
 // --- start camera + model
 let pose=null,last=null,wake=null;
+// 1) load the model as soon as the page opens; 2) open the camera right on the tap (Safari needs a fresh tap)
+let ready=null;
+async function loadModel(){
+  $('go').disabled=true;$('go').textContent='กำลังโหลดโมเดล…';$('startMsg').textContent='ครั้งแรกประมาณ 15 MB รอสักครู่';
+  if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ');
+  pose=new Pose({locateFile:f=>f});
+  pose.setOptions({modelComplexity:$('lite').checked?0:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+  pose.onResults(r=>{last=r});
+  const slow=setTimeout(()=>{$('startMsg').textContent='ยังโหลดไม่เสร็จหลัง 45 วินาที ดูรายการด้านล่างว่าค้างที่ไฟล์ไหน แล้วส่งภาพหน้าจอมาได้'},45000);
+  await pose.initialize();clearTimeout(slow);window.__note('✓ โมเดลพร้อม');
+  $('go').disabled=false;$('go').textContent='เริ่มกล้อง';$('startMsg').textContent='พร้อมแล้ว กดเริ่มกล้องได้เลย';
+}
+ready=loadModel().catch(e=>{$('go').textContent='โหลดใหม่';$('go').disabled=false;$('go').onclick=()=>location.reload();$('startMsg').textContent='โหลดโมเดลไม่สำเร็จ: '+(e&&e.message||e)});
 $('go').onclick=async()=>{
-  $('go').disabled=true;
+  if(!pose)return;$('go').disabled=true;$('startMsg').textContent='กำลังเปิดกล้อง…';
   try{
-    if(!pose){
-      $('startMsg').textContent='กำลังโหลดโมเดล (ครั้งแรกประมาณ 15 MB)…';
-      if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ');
-      pose=new Pose({locateFile:f=>f});
-      pose.setOptions({modelComplexity:$('lite').checked?0:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
-      pose.onResults(r=>{last=r});
-      const slow=setTimeout(()=>{$('startMsg').textContent='ยังโหลดไม่เสร็จหลัง 45 วินาที ดูรายการด้านล่างว่าค้างที่ไฟล์ไหน แล้วส่งภาพหน้าจอมาได้ ลองเปิดโหมดลื่นแล้วโหลดหน้าใหม่ก็ได้'},45000);
-      await pose.initialize();clearTimeout(slow);window.__note('✓ โมเดลพร้อม');
-    }
-    $('startMsg').textContent='กำลังเปิดกล้อง…';
     if(window.__SIM){cam.src=URL.createObjectURL(await (await fetch(window.__SIM)).blob());cam.removeAttribute('autoplay');await new Promise(r=>cam.onloadeddata=r);S.sim=true;S.simT=0}else{
-      const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:S.facing,width:{ideal:720},height:{ideal:1280},frameRate:{ideal:30}},audio:false});
-      cam.srcObject=st;await cam.play();}
+      const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:S.facing},width:{ideal:720},height:{ideal:1280}},audio:false});
+      window.__note('✓ ได้ภาพจากกล้อง');
+      cam.setAttribute('playsinline','');cam.muted=true;cam.srcObject=st;
+      await new Promise((ok,bad)=>{const t=setTimeout(()=>bad(new Error('กล้องไม่ส่งภาพมา')),8000);cam.onloadedmetadata=()=>{clearTimeout(t);ok()}});
+      await cam.play();window.__note('✓ กล้องแสดงภาพ '+cam.videoWidth+'×'+cam.videoHeight);
+    }
     try{wake=await navigator.wakeLock.request('screen')}catch(_){}
     $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');loop();
-  }catch(e){$('go').disabled=false;$('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง เปิดได้ที่ การตั้งค่า > Safari > กล้อง':'เปิดไม่สำเร็จ: '+(e&&e.message||e)}
+  }catch(e){$('go').disabled=false;window.__note('✗ กล้อง: '+(e&&(e.name+' '+e.message)));
+    $('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง: แตะ aA ที่แถบที่อยู่ → การตั้งค่าเว็บไซต์ → กล้อง → อนุญาต แล้วกดเริ่มกล้องอีกครั้ง':'เปิดกล้องไม่สำเร็จ: '+(e&&e.message||e)+' ลองกดอีกครั้ง'}
 };
 $('lite').onchange=()=>{if(pose)pose.setOptions({modelComplexity:$('lite').checked?0:1})};
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){try{wake=await navigator.wakeLock.request('screen')}catch(_){}}});
