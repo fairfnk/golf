@@ -36,6 +36,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
 .rbar{position:absolute;left:0;right:0;bottom:0;display:none;gap:8px;justify-content:center;padding:10px;background:linear-gradient(transparent,#000c)}
 .replaying .rbar{display:flex}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.anl{display:grid;gap:8px;margin-top:10px}.an{background:rgba(255,255,255,.04);border-radius:12px;padding:10px 12px}.anh{display:flex;align-items:center;gap:8px}.anv{margin-left:auto;font-weight:700}.an small{opacity:.7;display:block;margin-top:2px}.an p{margin:6px 0 0;font-size:14px}.an a,.tip a{color:var(--good)}#sum:empty{display:none}
 </style></head><body>
 <header class="top"><h1>สวิงสด</h1>
   <div class="seg" id="hand"><button data-v="R" aria-pressed="true">ตีขวา</button><button data-v="L">ตีซ้าย</button></div>
@@ -76,6 +77,7 @@ th{color:var(--mute);font-weight:400;font-size:13px}
 .note{color:var(--mute);font-size:14px}
 </style>
 <main class="panel">
+  <div class="card" id="sum" style="margin-bottom:12px"></div>
   <div class="card" id="card"><p class="note" style="margin:0">ยังไม่มีวงสวิง เริ่มกล้องแล้วตั้งท่านิ่งสักครู่ จุดสีเขียวจะขึ้นว่าพร้อม แล้วตีได้เลย</p></div>
   <div class="row">
     <label><input type="checkbox" id="speak" checked> พูดผลหลังตี</label>
@@ -278,26 +280,49 @@ function finishSwing(t0,t1){
   const tm=len(sub(mid(W(ph.address)[11],W(ph.address)[12]),mid(W(ph.address)[23],W(ph.address)[24])));
   const k=tm/(tpx||1)*100,hd=i=>len(sub(px(i,0),px(ph.address,0)))*k,head=Math.max(hd(ph.top),hd(ph.impact));
   const T=S.hand==='R'?[24,26,28]:[23,25,27],knee=i=>ang3(W(i)[T[0]],W(i)[T[1]],W(i)[T[2]]),kd=knee(ph.top)-knee(ph.address);
-  const st={tempo:Math.abs(ratio-2.5)<=0.5?'good':Math.abs(ratio-2.5)<=1?'fair':'bad',head:head<=5?'good':head<=10?'fair':'bad',knee:kd<=10?'good':kd<=18?'fair':'bad'};
-  const res={n:++S.n,ratio,back,down,head,kd,st};S.hist.unshift(res);
+  if(back<0.4||back>1.6||down<0.15||down>0.7||head>40||Math.abs(kd)>40){chip('','ไม่นับวงนี้ ท่าทางไม่เหมือนวงสวิง (อาจเป็นการเดินหรือขยับกล้อง)');return}
+  const turn=(i,a,b)=>Math.atan2(W(i)[a][2]-W(i)[b][2],W(i)[a][0]-W(i)[b][0])*180/Math.PI;
+  const dT=(a,b)=>{let d=Math.abs(turn(ph.top,a,b)-turn(ph.address,a,b))%360;return d>180?360-d:d};
+  const sh=Math.min(130,dT(11,12)),hp=Math.min(90,dT(23,24)),xf=sh-hp;
+  const tilt=i=>{const v=sub(mid(W(i)[11],W(i)[12]),mid(W(i)[23],W(i)[24]));return Math.acos(Math.min(1,Math.abs(v[1])/(len(v)||1)))*180/Math.PI};
+  const ext=tilt(ph.address)-tilt(ph.impact);
+  const L=S.hand==='R'?[11,13,15]:[12,14,16],arm=ang3(W(ph.top)[L[0]],W(ph.top)[L[1]],W(ph.top)[L[2]]);
+  const st={tempo:Math.abs(ratio-2.5)<=0.5?'good':Math.abs(ratio-2.5)<=1?'fair':'bad',head:head<=5?'good':head<=10?'fair':'bad',knee:kd<=10?'good':kd<=18?'fair':'bad',
+    turn:sh>=75?'good':sh>=60?'fair':'bad',xf:xf>=30?'good':xf>=20?'fair':'bad',ext:ext<=5?'good':ext<=10?'fair':'bad',arm:arm>=160?'good':arm>=145?'fair':'bad'};
+  const res={n:++S.n,ratio,back,down,head,kd,sh,hp,xf,ext,arm,st};S.hist.unshift(res);
   render(res);
   if($('speak').checked)speak(res);
   if($('auto').checked)startReplay(F,ph);
 }
 const C={good:'var(--good)',fair:'var(--fair)',bad:'var(--bad)'};
-function tipFor(r){
-  if(r.st.tempo!=='good')return r.ratio<2.5?'ลองขึ้นไม้ให้ช้าลง นับ "หนึ่ง–สอง–สาม" ขึ้น แล้ว "สี่" ลง':'ลองไม่ค้างที่จุดสูงสุด ขึ้นสุดแล้วลงไม้ต่อเนื่องเลย';
-  if(r.st.head!=='good')return 'หัวขยับมาก ลองจ้องจุดหลังลูกไว้จนตีออกไปแล้ว';
-  if(r.st.knee!=='good')return 'เข่าหลังเหยียดตอนขึ้นไม้ ลองรักษาเข่าให้งอเท่าตอนตั้งท่า';
-  return 'วงนี้ดี รักษาจังหวะนี้ไว้';
-}
+const YT=q=>'https://www.youtube.com/results?search_query='+encodeURIComponent(q);
+const FIX={
+ tempo:r=>({t:'จังหวะ',v:r.ratio.toFixed(1)+' : 1',ok:'ช่วงดี 2.5–3 : 1',fix:r.ratio<2.5?'ขึ้นไม้เร็วไป ลองนับ "หนึ่ง–สอง–สาม" ตอนขึ้น แล้ว "สี่" ตอนลง':'ค้างที่จุดสูงสุดนานไป ขึ้นสุดแล้วลงต่อเนื่องเลย',q:'golf tempo drill 3 to 1'}),
+ head:r=>({t:'หัวขยับ',v:r.head.toFixed(0)+' ซม.',ok:'ไม่เกิน 5 ซม.',fix:'จ้องจุดหลังลูกไว้จนตีออกไปแล้ว ฝึกยืนพิงหัวกับไม้ที่ปักไว้',q:'golf keep head still drill'}),
+ knee:r=>({t:'เข่าหลัง',v:'+'+Math.max(0,r.kd).toFixed(0)+'°',ok:'เหยียดเพิ่มไม่เกิน 10°',fix:'รักษาเข่าหลังให้งอเท่าตอนตั้งท่าจนถึงจุดสูงสุด',q:'golf maintain trail knee flex backswing drill'}),
+ turn:r=>({t:'หมุนไหล่',v:r.sh.toFixed(0)+'°',ok:'ราว 80–95°',fix:'หันหลังให้เป้ามากขึ้น ให้ไหล่ซ้ายมาอยู่ใต้คาง',q:'golf shoulder turn drill backswing'}),
+ xf:r=>({t:'ไหล่ต่างจากสะโพก',v:r.xf.toFixed(0)+'°',ok:'30° ขึ้นไป (สะโพก '+r.hp.toFixed(0)+'°)',fix:'สะโพกหมุนตามมากไป จำกัดสะโพกไว้ราว 45° แล้วหมุนไหล่ให้มากกว่า',q:'golf x factor drill hip turn restrict'}),
+ ext:r=>({t:'ลุกยืนตอนตี',v:Math.max(0,r.ext).toFixed(0)+'°',ok:'ลำตัวตั้งขึ้นไม่เกิน 5°',fix:'รักษามุมก้มไว้ ให้ก้นแตะผนังด้านหลังตลอดวง',q:'golf early extension drill'}),
+ arm:r=>({t:'แขนนำตอนขึ้นสุด',v:r.arm.toFixed(0)+'°',ok:'160° ขึ้นไป (เกือบตรง)',fix:'ขึ้นไม้ให้กว้าง ดันมือออกห่างตัว ไม่พับศอกซ้าย',q:'golf straight lead arm backswing drill'})};
+const ORDER=['tempo','head','ext','knee','turn','xf','arm'];
+function tipFor(r){const b=ORDER.find(k=>r.st[k]==='bad')||ORDER.find(k=>r.st[k]==='fair');return b?FIX[b](r).fix:'วงนี้ดี รักษาจังหวะนี้ไว้'}
 function render(r){
+  const rows=ORDER.filter(k=>r[k==='tempo'?'ratio':k==='head'?'head':k==='knee'?'kd':k==='turn'?'sh':k]!==undefined).map(k=>{const f=FIX[k](r);return `<div class="an"><div class="anh"><span class="dot" style="background:${C[r.st[k]]}"></span><b>${f.t}</b><span class="anv">${f.v}</span></div><small>${f.ok}</small>${r.st[k]!=='good'?`<p>${f.fix} <a href="${YT(f.q)}" target="_blank" rel="noopener">ดูวิดีโอตัวอย่าง</a></p>`:''}</div>`}).join('');
   $('card').innerHTML=`<div class="res">
     <div class="wide"><small>วงที่ ${r.n} · จังหวะ</small><b class="big" style="font-size:44px"><span class="dot" style="background:${C[r.st.tempo]}"></span>${r.ratio.toFixed(1)} : 1</b><small>ขึ้นไม้ ${r.back.toFixed(2)} วิ · ลงไม้ ${r.down.toFixed(2)} วิ</small></div>
-    <div><small>หัวขยับ</small><b><span class="dot" style="background:${C[r.st.head]}"></span>${r.head.toFixed(0)} ซม.</b></div>
-    <div><small>เข่าหลังเหยียดเพิ่ม</small><b><span class="dot" style="background:${C[r.st.knee]}"></span>${Math.max(0,r.kd).toFixed(0)}°</b></div>
-  </div><p class="tip">${tipFor(r)}</p>`;
+  </div><p class="tip">${tipFor(r)}</p><div class="anl">${rows}</div>`;
   $('hist').innerHTML=S.hist.slice(0,30).map(h=>`<tr><td>${h.n}</td><td><span class="dot" style="background:${C[h.st.tempo]}"></span>${h.ratio.toFixed(1)} : 1</td><td>${h.back.toFixed(2)} / ${h.down.toFixed(2)}</td><td>${h.head.toFixed(0)} ซม.</td><td>+${Math.max(0,h.kd).toFixed(0)}°</td></tr>`).join('');
+  summary();
+}
+function summary(){
+  const H=S.hist.filter(h=>h.sh!==undefined),el=$('sum');if(!el)return;
+  if(H.length<2){el.innerHTML='';return}
+  const avg=k=>H.reduce((a,h)=>a+h[k],0)/H.length;
+  const cnt={};H.forEach(h=>ORDER.forEach(k=>{if(h.st[k]==='bad')cnt[k]=(cnt[k]||0)+1}));
+  const top=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0];
+  const m={ratio:avg('ratio'),head:avg('head'),kd:avg('kd'),sh:avg('sh'),hp:avg('hp'),xf:avg('xf'),ext:avg('ext'),arm:avg('arm')};
+  el.innerHTML=`<h3>สรุป ${H.length} วง</h3><p class="note" style="margin:4px 0">เฉลี่ย: จังหวะ ${m.ratio.toFixed(1)} : 1 · หัวขยับ ${m.head.toFixed(0)} ซม. · หมุนไหล่ ${m.sh.toFixed(0)}° · สะโพก ${m.hp.toFixed(0)}° · ลุกยืน ${Math.max(0,m.ext).toFixed(0)}° · แขนนำ ${m.arm.toFixed(0)}°</p>`+
+   (top?`<p class="tip">เรื่องที่ควรแก้ก่อน: <b>${FIX[top](m).t}</b> (ไม่ผ่าน ${cnt[top]} จาก ${H.length} วง) ${FIX[top](m).fix} <a href="${YT(FIX[top](m).q)}" target="_blank" rel="noopener">ดูวิดีโอตัวอย่าง</a></p>`:'<p class="tip">ทุกวงผ่านเกณฑ์ ดีมาก</p>');
 }
 function speak(r){try{const u=new SpeechSynthesisUtterance(`จังหวะ ${r.ratio.toFixed(1)} ต่อ หนึ่ง. หัวขยับ ${Math.round(r.head)} เซน`);u.lang='th-TH';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(_){}}
 
