@@ -23,7 +23,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
 .stage{position:relative;height:68vh;background:#000;overflow:hidden}
 .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%}
 .stage video{object-fit:contain;z-index:0}
-#ov{z-index:1}#rp{z-index:2}.chip,.fps,#live{z-index:3}.rbar{z-index:3}.start{z-index:4}
+#ov{z-index:1;background:#000}#rp{z-index:2}.chip,.fps,#live{z-index:3}.rbar{z-index:3}.start{z-index:4}
 #rp{display:none}.replaying #rp{display:block}.replaying #cam{visibility:hidden}
 .chip{position:absolute;left:12px;top:12px;padding:6px 14px;border-radius:18px;background:#000b;font-weight:600;font-size:15px}
 .chip i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:8px;background:var(--mute)}
@@ -46,6 +46,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
   <canvas id="rp"></canvas>
   <div class="chip" id="chip"><i></i><span id="chipText">กำลังเตรียม</span></div>
   <div class="fps" id="fps"></div>
+  <div id="hud" style="position:absolute;left:12px;right:12px;top:56px;z-index:3;font:13px/1.4 ui-monospace,monospace;color:#fff;background:#0009;padding:6px 10px;border-radius:10px;white-space:pre-wrap"></div>
   <div id="live" style="display:none;position:absolute;left:12px;right:12px;bottom:12px;padding:10px 12px;border-radius:12px;background:#000c;font-size:14px;white-space:pre-wrap"></div>
   <div class="rbar"><button class="ghost" id="again">เล่นซ้ำ</button><button class="ghost" id="close">กลับไปกล้อง</button></div>
   <div class="start" id="start">
@@ -221,23 +222,27 @@ requestAnimationFrame(render);
 // --- swing detector: still at address → hands above shoulders → hands come down and settle
 const mid=(a,b)=>a.map((x,i)=>(x+b[i])/2),sub=(a,b)=>a.map((x,i)=>x-b[i]),len=a=>Math.hypot(...a);
 function step(f){
-  const t=f.t;if(!f.w){if(S.state!=='swing'){S.state='idle';S.stillSince=0;chip('','ไม่เห็นตัว ถอยกล้องให้เห็นทั้งตัว')}return}
+  const t=f.t;
+  if(!f.w){S.seen=false;hud(t,null);if(S.state!=='swing'){S.state='idle';S.stillSince=0;chip('','ไม่เห็นตัว ถอยกล้องให้เห็นทั้งตัว')}return}
   const w=f.w,hand=mid(w[15],w[16]),shY=(w[11][1]+w[12][1])/2,prev=S.buf[S.buf.length-2];
   const sp=prev&&prev.w?len(sub(hand,mid(prev.w[15],prev.w[16])))/Math.max(0.01,t-prev.t):0;
-  const low=hand[1]<0.05,high=hand[1]>shY+0.05;   // world y points up, origin at the hips
+  const rel=hand[1]-shY;                // hands relative to shoulders (m); about -0.5 at address
+  const vis=Math.min(f.l[23][2]||0,f.l[24][2]||0,f.l[27][2]||0,f.l[28][2]||0);
+  const low=rel<-0.3,high=rel>0.05;
+  hud(t,{rel,sp,vis});
   if(S.state!=='swing'){
-    if(low&&sp<0.35){if(!S.stillSince)S.stillSince=t;S.lastStill=t;if(t-S.stillSince>0.5&&S.state!=='ready'){S.state='ready';chip('ready','พร้อม ตีได้เลย')}}
-    else if(S.state!=='ready'&&t-(S.lastStill||0)>0.15)S.stillSince=0;
-    if(S.state==='ready'){
-      if(high){S.state='swing';S.swingStart=S.lastStill||t-1;S.topAt=t;S.downAt=0;chip('swing','กำลังสวิง…')}
-      else if(t-S.lastStill>3){S.state='idle';S.stillSince=0;chip('','ตั้งท่านิ่งๆ')}
-    }
+    if(low&&sp<0.5){if(!S.stillSince)S.stillSince=t;S.lastStill=t;if(t-S.stillSince>0.4&&S.state!=='ready'){S.state='ready';chip('ready','พร้อม ตีได้เลย')}}
+    else if(S.state!=='ready'&&t-(S.lastStill||0)>0.2)S.stillSince=0;
+    if(high&&S.lastStill&&t-S.lastStill<3){S.state='swing';S.swingStart=S.lastStill;S.topAt=t;S.downAt=0;chip('swing','กำลังสวิง…')}
+    else if(S.state==='ready'&&t-S.lastStill>3){S.state='idle';S.stillSince=0;chip('','ตั้งท่านิ่งๆ')}
   }else{
     if(high&&!S.downAt)S.topAt=t;
-    if(!S.downAt&&t-S.topAt<1.5&&hand[1]<0.1&&t>S.topAt)S.downAt=t;   // hands back through the hitting zone = impact
-    if((S.downAt&&t-S.downAt>0.9)||t-S.swingStart>4){S.downAt=0;S.state='idle';S.stillSince=0;chip('','ตั้งท่านิ่งๆ สำหรับวงต่อไป');finishSwing(S.swingStart-0.6,t)}
+    if(!S.downAt&&t-S.topAt<1.5&&rel<-0.25&&t>S.topAt)S.downAt=t;   // hands back through the hitting zone = impact
+    if((S.downAt&&t-S.downAt>0.9)||t-S.swingStart>4){S.downAt=0;S.state='idle';S.stillSince=0;S.lastStill=0;chip('','ตั้งท่านิ่งๆ สำหรับวงต่อไป');finishSwing(S.swingStart-0.6,t)}
   }
 }
+let hudT=0;function hud(t,d){const n=now();if(n-hudT<0.25)return;hudT=n;
+  $('hud').textContent=d?`เห็นตัว ✓  มือ ${d.rel>=0?'+':''}${d.rel.toFixed(2)} ม. จากไหล่  เร็ว ${d.sp.toFixed(1)} ม./วิ\nขา/สะโพกในภาพ ${d.vis>0.5?'✓':'✗ ถอยกล้องให้เห็นถึงเท้า'}  สถานะ: ${S.state}`:'ไม่เห็นตัว: ให้เห็นทั้งตัวตั้งแต่หัวถึงเท้า'}
 function phases(F){
   const n=F.length;if(n<10)return null;
   const H=F.map(f=>mid(f.w[15],f.w[16])),sp=H.map((h,i)=>{const a=H[Math.max(0,i-1)],b=H[Math.min(n-1,i+1)];const dt=F[Math.min(n-1,i+1)].t-F[Math.max(0,i-1)].t;return dt>0?len(sub(b,a))/dt:0});
