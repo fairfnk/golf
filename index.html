@@ -96,7 +96,14 @@ const OX=window.XMLHttpRequest;window.XMLHttpRequest=function(){const x=new OX()
 window.addEventListener('error',e=>window.__note('ข้อผิดพลาด: '+(e.message||e.type)));
 window.addEventListener('unhandledrejection',e=>window.__note('ข้อผิดพลาด: '+(e.reason&&(e.reason.message||e.reason))));
 </script>
-<script src="pose.js"></script>
+<script>
+// the model comes from the jsDelivr CDN; if that fails, fall back to files next to this page
+window.MP_BASE='https://cdn.jsdelivr.net/npm/@mediapipe/pose@0.5.1675469404/';
+window.poseReady=new Promise(ok=>{
+  const add=(src,onfail)=>{const s=document.createElement('script');s.src=src;s.crossOrigin='anonymous';s.onload=()=>{window.__note('✓ '+src.split('/').pop()+(window.MP_BASE?' (CDN)':' (ไฟล์บนเว็บ)'));ok()};s.onerror=onfail;document.head.appendChild(s)};
+  add(window.MP_BASE+'pose.js',()=>{window.__note('✗ โหลดจาก CDN ไม่ได้ ลองไฟล์บนเว็บแทน');window.MP_BASE='';add('pose.js',()=>{window.__note('✗ pose.js ไม่มีบนเว็บ');ok()})});
+});
+</script>
 <script>
 {
 const $=id=>document.getElementById(id);
@@ -114,8 +121,9 @@ let pose=null,last=null,wake=null;
 let ready=null;
 async function loadModel(){
   $('go').disabled=true;$('go').textContent='กำลังโหลดโมเดล…';$('startMsg').textContent='ครั้งแรกประมาณ 15 MB รอสักครู่';
-  if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ');
-  pose=new Pose({locateFile:f=>f});
+  await window.poseReady;
+  if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วโหลดหน้าใหม่');
+  pose=new Pose({locateFile:f=>window.MP_BASE+f});
   pose.setOptions({modelComplexity:$('lite').checked?0:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
   pose.onResults(r=>{last=r});
   const slow=setTimeout(()=>{$('startMsg').textContent='ยังโหลดไม่เสร็จหลัง 45 วินาที ดูรายการด้านล่างว่าค้างที่ไฟล์ไหน แล้วส่งภาพหน้าจอมาได้'},45000);
