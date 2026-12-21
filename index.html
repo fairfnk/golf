@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>สวิงสด</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&family=Kanit:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a caddie standing next to you — short, immediate, encouraging
+   IDEA: an instant-replay screen at the range: swing, glance, swing again
+   PICTURE: the live camera with the skeleton, then the slow replay of the swing you just made
+   COLOUR+TYPE: fairway green, flag yellow; Kanit numbers, IBM Plex Sans Thai text
+   LAYOUT: full-height camera on top, result card and swing list below */
+:root{color-scheme:dark;--bg:#0b1a10;--ink:#eef5ef;--mute:#9db3a3;--field:#17432a;--line:#24402d;--card:#132a1b;--flag:#f5c400;--good:#4cc276;--fair:#f0b34a;--bad:#f07a6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans Thai",system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+h1,.big{font-family:Kanit,"IBM Plex Sans Thai",sans-serif;font-weight:600;line-height:1.1;margin:0}
+button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3px solid var(--flag);outline-offset:2px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px}
+.top h1{font-size:24px}
+.seg{display:flex;gap:6px}.seg button{min-height:40px;padding:0 12px;border-radius:20px;border:1px solid #ffffff40;background:transparent;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--field)}
+.stage{position:relative;height:68vh;background:#000;overflow:hidden}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.stage video{object-fit:contain}
+#rp{display:none}.replaying #rp{display:block}.replaying #cam{visibility:hidden}
+.chip{position:absolute;left:12px;top:12px;padding:6px 14px;border-radius:18px;background:#000b;font-weight:600;font-size:15px}
+.chip i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:8px;background:var(--mute)}
+.chip.ready i{background:var(--good)}.chip.swing i{background:var(--bad)}
+.fps{position:absolute;right:12px;top:14px;font-size:13px;color:#fffa;background:#0008;padding:2px 8px;border-radius:10px}
+.start{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;padding:24px;background:radial-gradient(circle at 50% 40%,#1d5233,#08140c)}
+.start p{color:var(--mute);max-width:32ch;margin:0}
+.cta{min-height:52px;border-radius:14px;border:0;padding:0 24px;font-weight:600;background:var(--flag);color:#1b1600;font-size:18px}
+.ghost{min-height:44px;border-radius:12px;border:0;padding:0 16px;font-weight:600;background:#ffffff1f}
+.rbar{position:absolute;left:0;right:0;bottom:0;display:none;gap:8px;justify-content:center;padding:10px;background:linear-gradient(transparent,#000c)}
+.replaying .rbar{display:flex}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<header class="top"><h1>สวิงสด</h1>
+  <div class="seg" id="hand"><button data-v="R" aria-pressed="true">ตีขวา</button><button data-v="L">ตีซ้าย</button></div>
+</header>
+<div class="stage" id="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <canvas id="rp"></canvas>
+  <div class="chip" id="chip"><i></i><span id="chipText">กำลังเตรียม</span></div>
+  <div class="fps" id="fps"></div>
+  <div class="rbar"><button class="ghost" id="again">เล่นซ้ำ</button><button class="ghost" id="close">กลับไปกล้อง</button></div>
+  <div class="start" id="start">
+    <b class="big" style="font-size:28px">วางมือถือให้นิ่ง เห็นทั้งตัว</b>
+    <p>ระบบจะจับเองว่าเริ่มสวิงตอนไหน ตีจบแต่ละวงจะขึ้นผลทันที พร้อมเล่นซ้ำแบบช้า</p>
+    <div class="seg" id="facing"><button data-v="environment" aria-pressed="true">กล้องหลัง</button><button data-v="user">กล้องหน้า</button></div>
+    <button class="cta" id="go">เริ่มกล้อง</button>
+    <p id="startMsg"></p>
+    <pre id="diag" style="margin:0;color:#9db3a3;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;text-align:left;max-width:90vw"></pre>
+  </div>
+</div>
+
+<style>
+.panel{padding:16px 14px 40px;max-width:760px;margin:0 auto}
+.card{background:var(--card);border-radius:16px;padding:16px}
+.res{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.res div b{display:block;font:600 26px Kanit,sans-serif;white-space:nowrap}.res small{color:var(--mute);font-size:13px}
+.res .wide{grid-column:1/-1}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:6px;vertical-align:2px}
+.tip{margin:12px 0 0;font-size:15px}
+h2{font:600 18px Kanit,sans-serif;margin:22px 0 8px}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:8px 4px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:400;font-size:13px}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:14px;color:var(--mute);font-size:14px}
+.row label{display:flex;gap:8px;align-items:center;min-height:44px}
+.row input{width:22px;height:22px;accent-color:var(--flag)}
+.note{color:var(--mute);font-size:14px}
+</style>
+<main class="panel">
+  <div class="card" id="card"><p class="note" style="margin:0">ยังไม่มีวงสวิง เริ่มกล้องแล้วตั้งท่านิ่งสักครู่ จุดสีเขียวจะขึ้นว่าพร้อม แล้วตีได้เลย</p></div>
+  <div class="row">
+    <label><input type="checkbox" id="speak" checked> พูดผลหลังตี</label>
+    <label><input type="checkbox" id="auto" checked> เล่นซ้ำอัตโนมัติ</label>
+    <label><input type="checkbox" id="lite"> โหมดลื่น (เร็วขึ้น แม่นน้อยลง ใช้เมื่อ fps ต่ำกว่า 15)</label>
+  </div>
+  <h2>วงสวิงในรอบนี้</h2>
+  <table><thead><tr><th>วง</th><th>จังหวะ</th><th>ขึ้น / ลง (วิ)</th><th>หัวขยับ</th><th>เข่าหลัง</th></tr></thead><tbody id="hist"><tr><td colspan="5" class="note" style="text-align:left">–</td></tr></tbody></table>
+  <p class="note">จังหวะวัดจากตำแหน่งมือ ช่วงที่ดีราว 2–3 : 1 (เทียบเท่าราว 3 : 1 ถ้าวัดจากหัวไม้) หัวขยับไม่เกินราว 5 ซม. ถือว่านิ่ง เข่าหลังไม่ควรเหยียดเพิ่มเกินราว 10° ตอนขึ้นไม้</p>
+</main>
+
+<script>
+// show which model files have loaded, and any error, on the start screen
+window.__log=[];window.__note=t=>{window.__log.push(t);const el=document.getElementById('diag');if(el)el.textContent=window.__log.slice(-6).join('\n')};
+const nm=u=>String(u&&u.url||u).split('?')[0].split('/').pop();
+const mb=n=>(n/1048576).toFixed(1)+' MB';
+const of=window.fetch.bind(window);
+window.fetch=async(u,o)=>{const n=nm(u);window.__note('กำลังโหลด '+n);try{const r=await of(u,o);window.__note((r.ok?'✓ ':'✗ '+r.status+' ')+n+(r.headers.get('content-length')?' '+mb(+r.headers.get('content-length')):''));return r}catch(e){window.__note('✗ '+n+' '+e.message);throw e}};
+const OX=window.XMLHttpRequest;window.XMLHttpRequest=function(){const x=new OX();const op=x.open;let n='';x.open=function(m,u,...r){n=nm(u);window.__note('กำลังโหลด '+n);return op.call(x,m,u,...r)};
+  x.addEventListener('load',()=>window.__note((x.status<400?'✓ ':'✗ '+x.status+' ')+n));x.addEventListener('error',()=>window.__note('✗ '+n+' error'));return x};
+window.addEventListener('error',e=>window.__note('ข้อผิดพลาด: '+(e.message||e.type)));
+window.addEventListener('unhandledrejection',e=>window.__note('ข้อผิดพลาด: '+(e.reason&&(e.reason.message||e.reason))));
+</script>
+<script src="pose.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const cam=$('cam'),ov=$('ov'),rp=$('rp'),stage=$('stage');
+const S={hand:'R',facing:'environment',buf:[],state:'idle',stillSince:0,swingStart:0,lowAt:0,n:0,hist:[],replay:null};
+const BUF_SEC=5,BONES=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,31],[28,32]];
+const now=()=>performance.now()/1000;
+const seg=(id,key)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;$(id).querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+seg('hand','hand');seg('facing','facing');
+function chip(cls,t){$('chip').className='chip '+cls;$('chipText').textContent=t}
+
+// --- start camera + model
+let pose=null,last=null,wake=null;
+$('go').onclick=async()=>{
+  $('go').disabled=true;
+  try{
+    if(!pose){
+      $('startMsg').textContent='กำลังโหลดโมเดล (ครั้งแรกประมาณ 15 MB)…';
+      if(typeof Pose==='undefined')throw new Error('โหลด pose.js ไม่สำเร็จ');
+      pose=new Pose({locateFile:f=>f});
+      pose.setOptions({modelComplexity:$('lite').checked?0:1,smoothLandmarks:true,enableSegmentation:false,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+      pose.onResults(r=>{last=r});
+      const slow=setTimeout(()=>{$('startMsg').textContent='ยังโหลดไม่เสร็จหลัง 45 วินาที ดูรายการด้านล่างว่าค้างที่ไฟล์ไหน แล้วส่งภาพหน้าจอมาได้ ลองเปิดโหมดลื่นแล้วโหลดหน้าใหม่ก็ได้'},45000);
+      await pose.initialize();clearTimeout(slow);window.__note('✓ โมเดลพร้อม');
+    }
+    $('startMsg').textContent='กำลังเปิดกล้อง…';
+    if(window.__SIM){cam.src=URL.createObjectURL(await (await fetch(window.__SIM)).blob());cam.removeAttribute('autoplay');await new Promise(r=>cam.onloadeddata=r);S.sim=true;S.simT=0}else{
+      const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:S.facing,width:{ideal:720},height:{ideal:1280},frameRate:{ideal:30}},audio:false});
+      cam.srcObject=st;await cam.play();}
+    try{wake=await navigator.wakeLock.request('screen')}catch(_){}
+    $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');loop();
+  }catch(e){$('go').disabled=false;$('startMsg').textContent=(e&&e.name==='NotAllowedError')?'ไม่ได้รับสิทธิ์ใช้กล้อง เปิดได้ที่ การตั้งค่า > Safari > กล้อง':'เปิดไม่สำเร็จ: '+(e&&e.message||e)}
+};
+$('lite').onchange=()=>{if(pose)pose.setOptions({modelComplexity:$('lite').checked?0:1})};
+document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&pose){try{wake=await navigator.wakeLock.request('screen')}catch(_){}}});
+
+// --- frame grabber for replay (small bitmaps)
+const gc=document.createElement('canvas'),gx=gc.getContext('2d');
+let fpsN=0,fpsT=now();
+async function loop(){
+  while(true){
+    if(cam.readyState>=2&&!S.replay){
+      let t;if(S.sim){S.simT+=1/30;if(S.simT>cam.duration-0.05){await new Promise(r=>setTimeout(r,200));continue}await new Promise(r=>{let a=false,b=false;const c=()=>{if(a&&b)r()};cam.onseeked=()=>{a=true;c();setTimeout(()=>{b=true;c()},250)};cam.requestVideoFrameCallback(()=>{b=true;c()});cam.currentTime=S.simT});t=S.simT}
+      last=null;await pose.send({image:cam});t=t??now();const r=last;
+      const W=cam.videoWidth,H=cam.videoHeight,sw=270,sh=Math.round(sw*H/W);gc.width=sw;gc.height=sh;gx.drawImage(cam,0,0,sw,sh);
+      let bmp=null;try{bmp=await createImageBitmap(gc)}catch(_){}
+      const f={t,bmp,l:r&&r.poseLandmarks?r.poseLandmarks.map(q=>[q.x,q.y,q.visibility]):null,w:r&&r.poseWorldLandmarks?r.poseWorldLandmarks.map(q=>[q.x,-q.y,-q.z]):null};
+      S.buf.push(f);while(S.buf.length&&S.buf[0].t<t-BUF_SEC){const o=S.buf.shift();if(o.bmp&&!o.keep)o.bmp.close()}
+      drawLive(f);step(f);
+      fpsN++;const nt=now();if(nt-fpsT>1){$('fps').textContent=Math.round(fpsN/(nt-fpsT))+' fps';fpsN=0;fpsT=nt}
+    }else await new Promise(r=>setTimeout(r,50));
+  }
+}
+function fit(cv){const d=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(cv.width!==Math.round(W*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d)}const g=cv.getContext('2d');g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,W,H);return[g,W,H]}
+function rectFor(W,H,vw,vh){const s=Math.min(W/vw,H/vh),w=vw*s,h=vh*s;return[(W-w)/2,(H-h)/2,w,h]}
+function skeleton(g,l,x0,y0,w,h,col,mirror){
+  const P=j=>[x0+(mirror?1-l[j][0]:l[j][0])*w,y0+l[j][1]*h];g.lineCap='round';g.lineWidth=3;g.strokeStyle=col;
+  for(const[a,b]of BONES){g.beginPath();g.moveTo(...P(a));g.lineTo(...P(b));g.stroke()}
+  g.fillStyle='#fff';g.beginPath();g.arc(...P(0),5,0,7);g.fill();
+}
+function drawLive(f){const[g,W,H]=fit(ov);if(!f.l)return;const[x0,y0,w,h]=rectFor(W,H,cam.videoWidth,cam.videoHeight);
+  cam.style.transform=S.facing==='user'?'scaleX(-1)':'';skeleton(g,f.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',S.facing==='user')}
+
+// --- swing detector: still at address → hands above shoulders → hands come down and settle
+const mid=(a,b)=>a.map((x,i)=>(x+b[i])/2),sub=(a,b)=>a.map((x,i)=>x-b[i]),len=a=>Math.hypot(...a);
+function step(f){
+  const t=f.t;if(!f.w){if(S.state!=='swing'){S.state='idle';S.stillSince=0;chip('','ไม่เห็นตัว ถอยกล้องให้เห็นทั้งตัว')}return}
+  const w=f.w,hand=mid(w[15],w[16]),shY=(w[11][1]+w[12][1])/2,prev=S.buf[S.buf.length-2];
+  const sp=prev&&prev.w?len(sub(hand,mid(prev.w[15],prev.w[16])))/Math.max(0.01,t-prev.t):0;
+  const low=hand[1]<0.05,high=hand[1]>shY+0.05;   // world y points up, origin at the hips
+  if(S.state!=='swing'){
+    if(low&&sp<0.35){if(!S.stillSince)S.stillSince=t;S.lastStill=t;if(t-S.stillSince>0.5&&S.state!=='ready'){S.state='ready';chip('ready','พร้อม ตีได้เลย')}}
+    else if(S.state!=='ready'&&t-(S.lastStill||0)>0.15)S.stillSince=0;
+    if(S.state==='ready'){
+      if(high){S.state='swing';S.swingStart=S.lastStill||t-1;S.topAt=t;S.downAt=0;chip('swing','กำลังสวิง…')}
+      else if(t-S.lastStill>3){S.state='idle';S.stillSince=0;chip('','ตั้งท่านิ่งๆ')}
+    }
+  }else{
+    if(high&&!S.downAt)S.topAt=t;
+    if(!S.downAt&&t-S.topAt<1.5&&hand[1]<0.1&&t>S.topAt)S.downAt=t;   // hands back through the hitting zone = impact
+    if((S.downAt&&t-S.downAt>0.9)||t-S.swingStart>4){S.downAt=0;S.state='idle';S.stillSince=0;chip('','ตั้งท่านิ่งๆ สำหรับวงต่อไป');finishSwing(S.swingStart-0.6,t)}
+  }
+}
+function phases(F){
+  const n=F.length;if(n<10)return null;
+  const H=F.map(f=>mid(f.w[15],f.w[16])),sp=H.map((h,i)=>{const a=H[Math.max(0,i-1)],b=H[Math.min(n-1,i+1)];const dt=F[Math.min(n-1,i+1)].t-F[Math.max(0,i-1)].t;return dt>0?len(sub(b,a))/dt:0});
+  const at=t=>{let k=0;for(let i=0;i<n;i++)if(F[i].t<=t)k=i;return k};
+  let pk=0;sp.forEach((s,i)=>{if(s>sp[pk])pk=i});
+  const lo=at(F[pk].t-1.5);let top=lo;for(let i=lo;i<=pk;i++)if(H[i][1]>H[top][1])top=i;
+  {const my=H[top][1];let j=top;while(j+1<=pk&&H[j+1][1]>=my-0.01)j++;top=j}
+  if(top>=n-1)return null;
+  const hi=Math.min(n-1,Math.max(top+1,at(F[pk].t+0.2)));let imp=top+1;for(let i=top+1;i<=hi;i++)if(H[i][1]<H[imp][1])imp=i;
+  const thr=sp[pk]*0.05,bl=at(F[top].t-2);let tk=top;for(let i=bl;i<=top;i++)if(sp[i]>sp[tk])tk=i;
+  {const b0=tk;while(tk>0&&sp[tk-1]>thr)tk--;let m=b0;for(let i=at(F[b0].t-1);i<=b0;i++)if(H[i][1]<H[m][1])m=i;tk=Math.max(tk,m)}
+  const ad=at(F[tk].t-0.25);
+  const back=F[top].t-F[tk].t,down=F[imp].t-F[top].t;
+  if(!(back>0.2&&back<2.5&&down>0.06&&down<1))return null;
+  return{address:ad,take:tk,top,impact:imp,H};
+}
+const ang3=(a,b,c)=>{const u=sub(a,b),v=sub(c,b);return Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/(len(u)*len(v)||1))))*180/Math.PI};
+function finishSwing(t0,t1){
+  const F=S.buf.filter(f=>f.t>=t0&&f.t<=t1&&f.w&&f.l);const ph=phases(F);
+  if(!ph){chip('','จับวงนี้ไม่ได้ ตั้งท่านิ่งๆ แล้วลองใหม่');return}
+  F.forEach(f=>f.keep=true);
+  const W=i=>F[i].w,vw=cam.videoWidth,vh=cam.videoHeight;
+  const back=F[ph.top].t-F[ph.take].t,down=F[ph.impact].t-F[ph.top].t,ratio=back/down;
+  const px=(i,j)=>[F[i].l[j][0]*vw,F[i].l[j][1]*vh];
+  const tpx=len(sub(mid(px(ph.address,11),px(ph.address,12)),mid(px(ph.address,23),px(ph.address,24))));
+  const tm=len(sub(mid(W(ph.address)[11],W(ph.address)[12]),mid(W(ph.address)[23],W(ph.address)[24])));
+  const k=tm/(tpx||1)*100,hd=i=>len(sub(px(i,0),px(ph.address,0)))*k,head=Math.max(hd(ph.top),hd(ph.impact));
+  const T=S.hand==='R'?[24,26,28]:[23,25,27],knee=i=>ang3(W(i)[T[0]],W(i)[T[1]],W(i)[T[2]]),kd=knee(ph.top)-knee(ph.address);
+  const st={tempo:Math.abs(ratio-2.5)<=0.5?'good':Math.abs(ratio-2.5)<=1?'fair':'bad',head:head<=5?'good':head<=10?'fair':'bad',knee:kd<=10?'good':kd<=18?'fair':'bad'};
+  const res={n:++S.n,ratio,back,down,head,kd,st};S.hist.unshift(res);
+  render(res);
+  if($('speak').checked)speak(res);
+  if($('auto').checked)startReplay(F,ph);
+}
+const C={good:'var(--good)',fair:'var(--fair)',bad:'var(--bad)'};
+function tipFor(r){
+  if(r.st.tempo!=='good')return r.ratio<2.5?'ลองขึ้นไม้ให้ช้าลง นับ "หนึ่ง–สอง–สาม" ขึ้น แล้ว "สี่" ลง':'ลองไม่ค้างที่จุดสูงสุด ขึ้นสุดแล้วลงไม้ต่อเนื่องเลย';
+  if(r.st.head!=='good')return 'หัวขยับมาก ลองจ้องจุดหลังลูกไว้จนตีออกไปแล้ว';
+  if(r.st.knee!=='good')return 'เข่าหลังเหยียดตอนขึ้นไม้ ลองรักษาเข่าให้งอเท่าตอนตั้งท่า';
+  return 'วงนี้ดี รักษาจังหวะนี้ไว้';
+}
+function render(r){
+  $('card').innerHTML=`<div class="res">
+    <div class="wide"><small>วงที่ ${r.n} · จังหวะ</small><b class="big" style="font-size:44px"><span class="dot" style="background:${C[r.st.tempo]}"></span>${r.ratio.toFixed(1)} : 1</b><small>ขึ้นไม้ ${r.back.toFixed(2)} วิ · ลงไม้ ${r.down.toFixed(2)} วิ</small></div>
+    <div><small>หัวขยับ</small><b><span class="dot" style="background:${C[r.st.head]}"></span>${r.head.toFixed(0)} ซม.</b></div>
+    <div><small>เข่าหลังเหยียดเพิ่ม</small><b><span class="dot" style="background:${C[r.st.knee]}"></span>${Math.max(0,r.kd).toFixed(0)}°</b></div>
+  </div><p class="tip">${tipFor(r)}</p>`;
+  $('hist').innerHTML=S.hist.slice(0,30).map(h=>`<tr><td>${h.n}</td><td><span class="dot" style="background:${C[h.st.tempo]}"></span>${h.ratio.toFixed(1)} : 1</td><td>${h.back.toFixed(2)} / ${h.down.toFixed(2)}</td><td>${h.head.toFixed(0)} ซม.</td><td>+${Math.max(0,h.kd).toFixed(0)}°</td></tr>`).join('');
+}
+function speak(r){try{const u=new SpeechSynthesisUtterance(`จังหวะ ${r.ratio.toFixed(1)} ต่อ หนึ่ง. หัวขยับ ${Math.round(r.head)} เซน`);u.lang='th-TH';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(_){}}
+
+// --- slow replay with skeleton and hand path
+function startReplay(F,ph){
+  stopReplay();const frames=F.filter(f=>f.bmp);if(frames.length<5)return;
+  S.replay={frames,ph,F,i0:performance.now(),dur:(frames[frames.length-1].t-frames[0].t)*3,loops:0};
+  stage.classList.add('replaying');requestAnimationFrame(drawReplay);
+}
+function stopReplay(){if(S.replay){for(const f of S.replay.F){f.keep=false;if(f.bmp&&!S.buf.includes(f)){f.bmp.close();f.bmp=null}}}S.replay=null;stage.classList.remove('replaying')}
+function drawReplay(){
+  const R=S.replay;if(!R)return;const[g,W,H]=fit(rp);g.fillStyle='#000';g.fillRect(0,0,W,H);
+  let el=(performance.now()-R.i0);if(el>R.dur*1000){R.loops++;R.i0=performance.now();el=0;if(R.loops>=2){/* hold on last frame */el=R.dur*1000}}
+  const tt=R.frames[0].t+el/1000/3;let k=0;for(let i=0;i<R.frames.length;i++)if(R.frames[i].t<=tt)k=i;
+  const f=R.frames[k],bw=f.bmp.width,bh=f.bmp.height,[x0,y0,w,h]=rectFor(W,H,bw,bh),mir=S.facing==='user';
+  g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(f.bmp,mir?W-x0-w:x0,y0,w,h);g.restore();
+  // hand path from takeaway
+  const F=R.F,t0=F[R.ph.take].t;g.strokeStyle='#f5c400';g.lineWidth=4;g.lineJoin='round';g.beginPath();let s=false;
+  for(const q of F){if(q.t<t0||q.t>tt||!q.l)continue;const x=x0+((mir?1-(q.l[15][0]+q.l[16][0])/2:(q.l[15][0]+q.l[16][0])/2))*w,y=y0+(q.l[15][1]+q.l[16][1])/2*h;s?g.lineTo(x,y):g.moveTo(x,y);s=true}g.stroke();
+  if(f.l)skeleton(g,f.l,x0,y0,w,h,'#3ddc84',mir);
+  const lab=tt<F[R.ph.take].t?'ตั้งท่า':tt<F[R.ph.top].t?'ขึ้นไม้':tt<F[R.ph.impact].t?'ลงไม้':'ส่งไม้';
+  g.fillStyle='#000b';g.fillRect(12,H-118,150,34);g.fillStyle='#fff';g.font='600 18px Kanit, sans-serif';g.fillText('เล่นซ้ำ 1/3 · '+lab,20,H-94);
+  if(R.loops<2)requestAnimationFrame(drawReplay);else setTimeout(()=>{if(S.replay===R)stopReplay()},1200);
+}
+$('again').onclick=()=>{if(S.replay){S.replay.loops=0;S.replay.i0=performance.now();requestAnimationFrame(drawReplay)}};
+$('close').onclick=stopReplay;
+}
+</script>
+</body></html>
