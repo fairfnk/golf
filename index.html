@@ -171,7 +171,7 @@ $('go').onclick=async()=>{
       await openCam();
     }
     keepAwake();
-    $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');liveNote('กำลังเริ่มวิเคราะห์เฟรมแรก…');
+    $('start').style.display='none';chip('', 'ตั้งท่านิ่งๆ');liveNote('กำลังเริ่มวิเคราะห์เฟรมแรก…');startPaint();
     await new Promise(r=>requestAnimationFrame(()=>setTimeout(r,80)));
     setTimeout(()=>{if(!S.first)liveNote('วิเคราะห์เฟรมแรกยังไม่เสร็จหลัง 15 วินาที ลองเปิดโหมดลื่นแล้วโหลดหน้าใหม่ หรือส่งภาพหน้าจอมา\n'+window.__log.slice(-3).join('\n'))},15000);
     loop();
@@ -190,8 +190,8 @@ async function loop(){
     if(cam.readyState>=2&&!S.replay){
       let t;if(S.sim){S.simT+=1/30;if(S.simT>cam.duration-0.05){await new Promise(r=>setTimeout(r,200));continue}await new Promise(r=>{let a=false,b=false;const c=()=>{if(a&&b)r()};cam.onseeked=()=>{a=true;c();setTimeout(()=>{b=true;c()},250)};cam.requestVideoFrameCallback(()=>{b=true;c()});cam.currentTime=S.simT});t=S.simT}
       const vw=cam.videoWidth,vh=cam.videoHeight;if(!vw){await new Promise(r=>setTimeout(r,50));continue}
-      const pw=480,ph=Math.round(pw*vh/vw);if(pc.width!==pw||pc.height!==ph){pc.width=pw;pc.height=ph}pcx.drawImage(cam,0,0,pw,ph);
-      const s0=performance.now();last=null;await pose.send({image:pc});t=t??now();const r=last;
+      const pw=480,ph=Math.round(pw*vh/vw);if(pc.width!==pw||pc.height!==ph){pc.width=pw;pc.height=ph}pcx.drawImage(cam,0,0,pw,ph);const src=D.raw?cam:pc;
+      const s0=performance.now();last=null;await pose.send({image:src});t=t??now();const r=last;
       if(!S.first){S.first=true;window.__note('✓ วิเคราะห์เฟรมแรก '+Math.round(performance.now()-s0)+' ms');liveNote('')}
       const W=cam.videoWidth,H=cam.videoHeight,sw=270,sh=Math.round(sw*H/W);gc.width=sw;gc.height=sh;gx.drawImage(cam,0,0,sw,sh);
       let bmp=null;try{bmp=await createImageBitmap(gc)}catch(_){}
@@ -210,14 +210,21 @@ function skeleton(g,l,x0,y0,w,h,col,mirror){
   g.fillStyle='#fff';g.beginPath();g.arc(...P(0),5,0,7);g.fill();
 }
 let liveF=null;function drawLive(f){f.rt=now();liveF=f}
-function render(){
-  requestAnimationFrame(render);
-  if(S.replay||cam.readyState<2||!cam.videoWidth)return;
-  const[g,W,H]=fit(ov),vw=cam.videoWidth,vh=cam.videoHeight,[x0,y0,w,h]=rectFor(W,H,vw,vh),mir=S.facing==='user';
-  g.fillStyle='#000';g.fillRect(0,0,W,H);g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore();
-  if(liveF&&liveF.l&&now()-liveF.rt<0.5)skeleton(g,liveF.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',mir);
+// draw each new camera frame when the camera delivers it (Safari gives pixels reliably here); measure brightness to detect black frames
+const D={frames:0,fps:0,t0:now(),lum:-1,err:'',raw:false};
+function paint(){
+  try{
+    if(S.replay||!cam.videoWidth)return;
+    const[g,W,H]=fit(ov),vw=cam.videoWidth,vh=cam.videoHeight,[x0,y0,w,h]=rectFor(W,H,vw,vh),mir=S.facing==='user';
+    g.fillStyle='#000';g.fillRect(0,0,W,H);g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore();
+    if(liveF&&liveF.l&&now()-liveF.rt<0.5)skeleton(g,liveF.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',mir);
+    D.frames++;if(D.frames%15===1){const px=g.getImageData(Math.round(W/2),Math.round(H/2),1,1).data;D.lum=Math.round((px[0]+px[1]+px[2])/3)}
+    // pixels stay black: show the plain video instead so at least the picture is visible
+    if(D.frames>45&&D.lum===0&&!D.raw){D.raw=true;ov.style.background='transparent';window.__note('✗ อ่านภาพจากกล้องไม่ได้ (ภาพดำ)')}
+  }catch(e){D.err=e.message}
 }
-requestAnimationFrame(render);
+function onFrame(){paint();if(cam.requestVideoFrameCallback)cam.requestVideoFrameCallback(onFrame)}
+function startPaint(){if(cam.requestVideoFrameCallback)cam.requestVideoFrameCallback(onFrame);else{const r=()=>{paint();requestAnimationFrame(r)};requestAnimationFrame(r)}}
 
 // --- swing detector: still at address → hands above shoulders → hands come down and settle
 const mid=(a,b)=>a.map((x,i)=>(x+b[i])/2),sub=(a,b)=>a.map((x,i)=>x-b[i]),len=a=>Math.hypot(...a);
@@ -241,8 +248,9 @@ function step(f){
     if((S.downAt&&t-S.downAt>0.9)||t-S.swingStart>4){S.downAt=0;S.state='idle';S.stillSince=0;S.lastStill=0;chip('','ตั้งท่านิ่งๆ สำหรับวงต่อไป');finishSwing(S.swingStart-0.6,t)}
   }
 }
-let hudT=0;function hud(t,d){const n=now();if(n-hudT<0.25)return;hudT=n;
-  $('hud').textContent=d?`เห็นตัว ✓  มือ ${d.rel>=0?'+':''}${d.rel.toFixed(2)} ม. จากไหล่  เร็ว ${d.sp.toFixed(1)} ม./วิ\nขา/สะโพกในภาพ ${d.vis>0.5?'✓':'✗ ถอยกล้องให้เห็นถึงเท้า'}  สถานะ: ${S.state}`:'ไม่เห็นตัว: ให้เห็นทั้งตัวตั้งแต่หัวถึงเท้า'}
+let hudT=0,poseN=0,poseT=now(),poseFps=0;function hud(t,d){const n=now();poseN++;if(n-poseT>1){poseFps=poseN/(n-poseT);poseN=0;poseT=n;D.fps=D.frames/(n-D.t0);D.frames=0;D.t0=n}if(n-hudT<0.25)return;hudT=n;
+  const cs=`กล้อง ${cam.videoWidth}×${cam.videoHeight} ${cam.paused?'หยุด':'เล่น'} · วาด ${D.fps.toFixed(0)}/วิ · สว่าง ${D.lum} · โมเดล ${poseFps.toFixed(0)}/วิ${D.err?' · '+D.err:''}\n`;
+  $('hud').textContent=cs+(d?`เห็นตัว ✓  มือ ${d.rel>=0?'+':''}${d.rel.toFixed(2)} ม. จากไหล่  เร็ว ${d.sp.toFixed(1)} ม./วิ\nขา/สะโพกในภาพ ${d.vis>0.5?'✓':'✗ ถอยกล้องให้เห็นถึงเท้า'}  สถานะ: ${S.state}`:'ไม่เห็นตัว: ให้เห็นทั้งตัวตั้งแต่หัวถึงเท้า')}
 function phases(F){
   const n=F.length;if(n<10)return null;
   const H=F.map(f=>mid(f.w[15],f.w[16])),sp=H.map((h,i)=>{const a=H[Math.max(0,i-1)],b=H[Math.min(n-1,i+1)];const dt=F[Math.min(n-1,i+1)].t-F[Math.max(0,i-1)].t;return dt>0?len(sub(b,a))/dt:0});
