@@ -22,7 +22,8 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--field)}
 .stage{position:relative;height:68vh;background:#000;overflow:hidden}
 .stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%}
-.stage video{object-fit:contain}
+.stage video{object-fit:contain;z-index:0}
+#ov{z-index:1}#rp{z-index:2}.chip,.fps,#live{z-index:3}.rbar{z-index:3}.start{z-index:4}
 #rp{display:none}.replaying #rp{display:block}.replaying #cam{visibility:hidden}
 .chip{position:absolute;left:12px;top:12px;padding:6px 14px;border-radius:18px;background:#000b;font-weight:600;font-size:15px}
 .chip i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:8px;background:var(--mute)}
@@ -40,7 +41,7 @@ button{font:inherit;color:inherit;cursor:pointer}button:focus-visible{outline:3p
   <div class="seg" id="hand"><button data-v="R" aria-pressed="true">ตีขวา</button><button data-v="L">ตีซ้าย</button></div>
 </header>
 <div class="stage" id="stage">
-  <video id="cam" playsinline muted autoplay style="position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none"></video>
+  <video id="cam" playsinline muted autoplay></video>
   <canvas id="ov"></canvas>
   <canvas id="rp"></canvas>
   <div class="chip" id="chip"><i></i><span id="chipText">กำลังเตรียม</span></div>
@@ -212,7 +213,7 @@ function render(){
   requestAnimationFrame(render);
   if(S.replay||cam.readyState<2||!cam.videoWidth)return;
   const[g,W,H]=fit(ov),vw=cam.videoWidth,vh=cam.videoHeight,[x0,y0,w,h]=rectFor(W,H,vw,vh),mir=S.facing==='user';
-  g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore();
+  g.fillStyle='#000';g.fillRect(0,0,W,H);g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore();
   if(liveF&&liveF.l&&now()-liveF.rt<0.5)skeleton(g,liveF.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',mir);
 }
 requestAnimationFrame(render);
