@@ -191,6 +191,7 @@ async function loop(){
     if(cam.readyState>=2&&!S.replay&&!S.paused){
       let t;if(S.sim){S.simT+=1/30;if(S.simT>cam.duration-0.05){await new Promise(r=>setTimeout(r,200));continue}await new Promise(r=>{let a=false,b=false;const c=()=>{if(a&&b)r()};cam.onseeked=()=>{a=true;c();setTimeout(()=>{b=true;c()},250)};cam.requestVideoFrameCallback(()=>{b=true;c()});cam.currentTime=S.simT});t=S.simT}
       const vw=cam.videoWidth,vh=cam.videoHeight;if(!vw){await new Promise(r=>setTimeout(r,50));continue}
+      if(S.sim)try{grabGray()}catch(_){}
       const pw=480,ph=Math.round(pw*vh/vw);if(pc.width!==pw||pc.height!==ph){pc.width=pw;pc.height=ph}pcx.drawImage(cam,0,0,pw,ph);const src=D.raw?cam:pc;
       const s0=performance.now();const r=detect(src);t=t??now();await new Promise(r_=>setTimeout(r_,0));
       if(!S.first){S.first=true;window.__note('✓ วิเคราะห์เฟรมแรก '+Math.round(performance.now()-s0)+' ms');liveNote('')}
@@ -213,9 +214,18 @@ function skeleton(g,l,x0,y0,w,h,col,mirror){
 let liveF=null;function drawLive(f){f.rt=now();liveF=f}
 // draw each new camera frame when the camera delivers it (Safari gives pixels reliably here); measure brightness to detect black frames
 const D={frames:0,fps:0,t0:now(),lum:-1,err:'',raw:false};
+const GB=[],GW=144,gcv=document.createElement('canvas'),gcx=gcv.getContext('2d',{willReadFrequently:true});
+function grabGray(){
+  const vw=cam.videoWidth,vh=cam.videoHeight,GH=Math.round(GW*vh/vw);if(gcv.width!==GW||gcv.height!==GH){gcv.width=GW;gcv.height=GH}
+  gcx.drawImage(cam,0,0,GW,GH);const d=gcx.getImageData(0,0,GW,GH).data,g=new Uint8Array(GW*GH);
+  for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=(d[i]*3+d[i+1]*6+d[i+2])/10;
+  const t=S.sim?S.simT:now();if(GB.length&&GB[GB.length-1].t>=t)return;
+  GB.push({t,g,w:GW,h:GH});while(GB.length&&GB[0].t<t-BUF_SEC-1)GB.shift();
+}
 function paint(){
   try{
     if(S.replay||!cam.videoWidth)return;
+    if(!S.sim)try{grabGray()}catch(_){}
     const[g,W,H]=fit(ov),vw=cam.videoWidth,vh=cam.videoHeight,[x0,y0,w,h]=rectFor(W,H,vw,vh),mir=S.facing==='user';
     if(!D.raw){g.fillStyle='#000';g.fillRect(0,0,W,H);g.save();if(mir){g.translate(W,0);g.scale(-1,1)}g.drawImage(cam,mir?W-x0-w:x0,y0,w,h);g.restore()}
     if(liveF&&liveF.l&&now()-liveF.rt<0.5)skeleton(g,liveF.l,x0,y0,w,h,S.state==='swing'?'#ff6b5b':'#3ddc84',mir);
@@ -327,31 +337,40 @@ function summary(){
 function speak(r){try{const u=new SpeechSynthesisUtterance(`จังหวะ ${r.ratio.toFixed(1)} ต่อ หนึ่ง. หัวขยับ ${Math.round(r.head)} เซน`);u.lang='th-TH';speechSynthesis.cancel();speechSynthesis.speak(u)}catch(_){}}
 
 // --- slow replay with skeleton and hand path
-function clubPath(frames,t0){
-  // หาหัวไม้จากส่วนที่ขยับไกลจากมือที่สุด ในระยะประมาณความยาวไม้
-  const out=[],SW=160;let prev=null,prevPt=null,cv,g;
-  for(const f of frames){
-    if(!f.l){prev=null;continue}
-    const bw=f.bmp.width,bh=f.bmp.height,sc=SW/bw,SH=Math.round(bh*sc);
-    if(!cv){cv=document.createElement('canvas');cv.width=SW;cv.height=SH;g=cv.getContext('2d',{willReadFrequently:true})}
-    g.drawImage(f.bmp,0,0,SW,SH);const d=g.getImageData(0,0,SW,SH).data,gray=new Uint8Array(SW*SH);
-    for(let i=0,j=0;j<gray.length;i+=4,j++)gray[j]=(d[i]*3+d[i+1]*6+d[i+2])/10;
-    if(prev&&f.t>=t0-0.05){
-      const L=f.l,hx=(L[15][0]+L[16][0])/2*SW,hy=(L[15][1]+L[16][1])/2*SH;
-      const tor=Math.hypot(((L[11][0]+L[12][0])-(L[23][0]+L[24][0]))/2*SW,((L[11][1]+L[12][1])-(L[23][1]+L[24][1]))/2*SH)||30;
-      const rmin=tor*0.9,rmax=tor*2.6,c=[];
-      for(let y=1;y<SH-1;y++)for(let x=1;x<SW-1;x++){const j=y*SW+x;if(Math.abs(gray[j]-prev[j])<28)continue;
-        const r=Math.hypot(x-hx,y-hy);if(r<rmin||r>rmax)continue;
-        // ไม่เอาส่วนลำตัวและขา
-        if(x>Math.min(L[23][0],L[24][0])*SW-4&&x<Math.max(L[23][0],L[24][0])*SW+4&&y>Math.min(L[11][1],L[12][1])*SH)continue;
-        let w=r;if(prevPt){const dd=Math.hypot(x-prevPt[0],y-prevPt[1]);w-=dd*0.5}c.push([w,x,y])}
-      if(c.length>=3){c.sort((a,b)=>b[0]-a[0]);const n=Math.max(3,Math.min(12,c.length>>3));let sx=0,sy=0;for(let i=0;i<n;i++){sx+=c[i][1];sy+=c[i][2]}
-        const pt=[sx/n,sy/n];if(!prevPt||Math.hypot(pt[0]-prevPt[0],pt[1]-prevPt[1])<tor*3.2){out.push({t:f.t,x:pt[0]/SW,y:pt[1]/SH});prevPt=pt}}
-    }
-    prev=gray;
+function lmAt(F,t){
+  // ตำแหน่งข้อต่อ ณ เวลา t จากเฟรมที่โมเดลวิเคราะห์ไว้ (ประมาณระหว่างเฟรม)
+  let a=null,b=null;for(const f of F){if(!f.l)continue;if(f.t<=t)a=f;else{b=f;break}}
+  if(!a)return b&&b.l;if(!b||b.t===a.t)return a.l;const k=(t-a.t)/(b.t-a.t);
+  return a.l.map((p,i)=>[p[0]+(b.l[i][0]-p[0])*k,p[1]+(b.l[i][1]-p[1])*k,p[2]]);
+}
+function clubPath(F,t0,t1){
+  // หาหัวไม้จากภาพทุกเฟรมของกล้อง: จุดที่ขยับไกลจากไหล่ที่สุด ตามทิศที่ต่อเนื่องจากเฟรมก่อน
+  const G=GB.filter(x=>x.t>=t0-0.1&&x.t<=t1+0.1),NB=48,raw=[],hist=[];
+  for(let n=1;n<G.length;n++){
+    const A=G[n-1],B=G[n];if(A.w!==B.w||A.h!==B.h)continue;const W=B.w,H=B.h,L=lmAt(F,B.t);if(!L)continue;
+    const sx=(L[11][0]+L[12][0])/2*W,sy=(L[11][1]+L[12][1])/2*H;
+    const tor=Math.hypot(sx-(L[23][0]+L[24][0])/2*W,sy-(L[23][1]+L[24][1])/2*H)||25;
+    const bx0=Math.min(L[23][0],L[24][0],L[11][0],L[12][0])*W-tor*0.15,bx1=Math.max(L[23][0],L[24][0],L[11][0],L[12][0])*W+tor*0.15,by0=Math.min(L[11][1],L[12][1])*H-tor*0.35;
+    const feet=[25,26,27,28,29,30,31,32].map(k=>[L[k][0]*W,L[k][1]*H]),fr2=(tor*0.4)**2,r0=tor*1.25,r1=tor*3.6;
+    const h=new Float32Array(NB),pts=[];
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const j=y*W+x;if(Math.abs(B.g[j]-A.g[j])<24)continue;
+      const dx=x-sx,dy=y-sy,r=Math.hypot(dx,dy);if(r<r0||r>r1)continue;
+      if(x>bx0&&x<bx1&&y>by0&&y<by0+tor*1.6)continue; // ลำตัว
+      let f=false;for(const q of feet)if((x-q[0])**2+(y-q[1])**2<fr2){f=true;break}if(f)continue; // เท้า
+      const a=Math.atan2(dy,dx),bi=((Math.floor((a+Math.PI)/(2*Math.PI)*NB))%NB+NB)%NB;h[bi]+=r/tor;pts.push([bi,r,a])}
+    if(pts.length<4)continue;
+    let pred=null;if(hist.length>=2&&B.t-hist[hist.length-1][0]<0.15){const[t1_,b1]=hist[hist.length-2],[t2,b2]=hist[hist.length-1];const db=((b2-b1+NB*1.5)%NB)-NB/2;pred=b2+db*(B.t-t2)/Math.max(1e-3,t2-t1_)}else if(hist.length)pred=hist[hist.length-1][1];
+    let best=0,bv=-1;for(let k=0;k<NB;k++){let v=h[k]+0.6*(h[(k+1)%NB]+h[(k+NB-1)%NB]);
+      if(pred!==null){let d=Math.abs(k+0.5-(((pred%NB)+NB)%NB));d=Math.min(d,NB-d);v*=Math.exp(-((d/5)**2))}if(v>bv){bv=v;best=k}}
+    if(bv<3)continue;
+    const sel=pts.filter(p=>{let d=Math.abs(p[0]-best);d=Math.min(d,NB-d);return d<=1}).sort((p,q)=>p[1]-q[1]);
+    const q=sel[Math.min(sel.length-1,Math.floor(sel.length*0.9))][1];let cs=0,sn=0;for(const p of sel){cs+=Math.cos(p[2]);sn+=Math.sin(p[2])}const aa=Math.atan2(sn,cs);
+    raw.push({t:B.t,x:(sx+Math.cos(aa)*q)/W,y:(sy+Math.sin(aa)*q)/H,tor:tor/W});hist.push([B.t,(aa+Math.PI)/(2*Math.PI)*NB]);
   }
-  // ปรับเส้นให้นุ่ม
-  return out.map((p,i)=>{const a=out[i-1]||p,b=out[i+1]||p;return{t:p.t,x:(a.x+2*p.x+b.x)/4,y:(a.y+2*p.y+b.y)/4}});
+  const med=arr=>arr.slice().sort((a,b)=>a-b)[arr.length>>1];
+  const keep=raw.filter((p,i)=>{const nb=raw.slice(Math.max(0,i-2),i+3);if(nb.length<3)return true;
+    return Math.hypot(p.x-med(nb.map(z=>z.x)),p.y-med(nb.map(z=>z.y)))<p.tor*1.2});
+  return keep.map((p,i)=>{const a=keep[i-1]||p,b=keep[i+1]||p;return{t:p.t,x:(a.x+2*p.x+b.x)/4,y:(a.y+2*p.y+b.y)/4}});
 }
 const CLUBC=['#4da3ff','#ff3b30','#c77dff'];
 function drawClub(g,pts,tt,x0,y0,w,h,mir,tTop,tImp){
@@ -371,7 +390,7 @@ function drawClub(g,pts,tt,x0,y0,w,h,mir,tTop,tImp){
 function startReplay(F,ph){
   stopReplay();const frames=F.filter(f=>f.bmp);if(frames.length<5)return;
   S.replay={frames,ph,F,i0:performance.now(),dur:(frames[frames.length-1].t-frames[0].t)*3,loops:0};
-  try{S.replay.club=clubPath(frames,F[ph.take].t)}catch(e){S.replay.club=[];window.__note&&__note('club '+e.message)}
+  try{S.replay.club=clubPath(F,F[ph.take].t,Math.max(F[F.length-1].t,F[ph.impact].t+0.7))}catch(e){S.replay.club=[];window.__note&&__note('club '+e.message)}
   stage.classList.add('replaying');requestAnimationFrame(drawReplay);
 }
 function stopReplay(){if(S.replay){for(const f of S.replay.F){f.keep=false;if(f.bmp&&!S.buf.includes(f)){f.bmp.close();f.bmp=null}}}S.replay=null;stage.classList.remove('replaying')}
