@@ -215,12 +215,26 @@ let liveF=null;function drawLive(f){f.rt=now();liveF=f}
 // draw each new camera frame when the camera delivers it (Safari gives pixels reliably here); measure brightness to detect black frames
 const D={frames:0,fps:0,t0:now(),lum:-1,err:'',raw:false};
 const GB=[],GW=144,gcv=document.createElement('canvas'),gcx=gcv.getContext('2d',{willReadFrequently:true});
+let ROI=null;
+function updRoi(){
+  // กรอบรอบตัวคนตี (ขนาดราว 8 เท่าของลำตัว) ไว้เก็บภาพละเอียดเฉพาะส่วนที่หัวไม้ผ่าน
+  const vw=cam.videoWidth,vh=cam.videoHeight;
+  if(!liveF||!liveF.l||now()-liveF.rt>0.6){if(!ROI)ROI={x:0,y:0,w:1,h:1};return}
+  if(S.state==='swing'&&ROI)return; // ระหว่างสวิง กรอบต้องนิ่ง
+  const L=liveF.l,sx=(L[11][0]+L[12][0])/2*vw,sy=(L[11][1]+L[12][1])/2*vh;
+  const tor=Math.hypot(sx-(L[23][0]+L[24][0])/2*vw,sy-(L[23][1]+L[24][1])/2*vh)||vh/6,half=tor*4.2;
+  let x=Math.max(0,sx-half),y=Math.max(0,sy-half*0.9),x1=Math.min(vw,sx+half),y1=Math.min(vh,sy+half*1.3);
+  const n={x:x/vw,y:y/vh,w:(x1-x)/vw,h:(y1-y)/vh};
+  if(!ROI||Math.abs(n.x-ROI.x)>0.04||Math.abs(n.y-ROI.y)>0.04||Math.abs(n.w-ROI.w)>0.06||Math.abs(n.h-ROI.h)>0.06)ROI=n;
+}
 function grabGray(){
-  const vw=cam.videoWidth,vh=cam.videoHeight,GH=Math.round(GW*vh/vw);if(gcv.width!==GW||gcv.height!==GH){gcv.width=GW;gcv.height=GH}
-  gcx.drawImage(cam,0,0,GW,GH);const d=gcx.getImageData(0,0,GW,GH).data,g=new Uint8Array(GW*GH);
+  const vw=cam.videoWidth,vh=cam.videoHeight;updRoi();const R=ROI;
+  const sw=R.w*vw,sh=R.h*vh,sc=Math.min(1,200/Math.max(sw,sh)),W=Math.max(8,Math.round(sw*sc)),H=Math.max(8,Math.round(sh*sc));
+  if(gcv.width!==W||gcv.height!==H){gcv.width=W;gcv.height=H}
+  gcx.drawImage(cam,R.x*vw,R.y*vh,sw,sh,0,0,W,H);const d=gcx.getImageData(0,0,W,H).data,g=new Uint8Array(W*H);
   for(let i=0,j=0;j<g.length;i+=4,j++)g[j]=(d[i]*3+d[i+1]*6+d[i+2])/10;
   const t=S.sim?S.simT:now();if(GB.length&&GB[GB.length-1].t>=t)return;
-  GB.push({t,g,w:GW,h:GH});while(GB.length&&GB[0].t<t-BUF_SEC-1)GB.shift();
+  GB.push({t,g,w:W,h:H,roi:R});while(GB.length&&GB[0].t<t-BUF_SEC-1)GB.shift();
 }
 function paint(){
   try{
@@ -347,13 +361,17 @@ function clubPath(F,t0,t1){
   // หาหัวไม้จากภาพทุกเฟรมของกล้อง: จุดที่ขยับไกลจากไหล่ที่สุด ตามทิศที่ต่อเนื่องจากเฟรมก่อน
   const G=GB.filter(x=>x.t>=t0-0.1&&x.t<=t1+0.1),NB=48,raw=[],hist=[];
   for(let n=1;n<G.length;n++){
-    const A=G[n-1],B=G[n];if(A.w!==B.w||A.h!==B.h)continue;const W=B.w,H=B.h,L=lmAt(F,B.t);if(!L)continue;
+    const A=G[n-1],B=G[n];if(A.roi!==B.roi||A.w!==B.w)continue;const W=B.w,H=B.h,R=B.roi,L0=lmAt(F,B.t);if(!L0)continue;
+    const L=L0.map(p=>[(p[0]-R.x)/R.w,(p[1]-R.y)/R.h,p[2]]);
+    // ไฟสนามกะพริบ: หักความสว่างที่เปลี่ยนทั้งภาพออก แล้วปรับเกณฑ์ตามสัญญาณรบกวน
+    let dm=0;for(let j=0;j<B.g.length;j+=7)dm+=B.g[j]-A.g[j];dm/=Math.ceil(B.g.length/7);
+    const samp=[];for(let j=0;j<B.g.length;j+=13)samp.push(Math.abs(B.g[j]-A.g[j]-dm));samp.sort((a,b)=>a-b);const thr=Math.max(24,samp[samp.length>>1]*4);
     const sx=(L[11][0]+L[12][0])/2*W,sy=(L[11][1]+L[12][1])/2*H;
     const tor=Math.hypot(sx-(L[23][0]+L[24][0])/2*W,sy-(L[23][1]+L[24][1])/2*H)||25;
     const bx0=Math.min(L[23][0],L[24][0],L[11][0],L[12][0])*W-tor*0.15,bx1=Math.max(L[23][0],L[24][0],L[11][0],L[12][0])*W+tor*0.15,by0=Math.min(L[11][1],L[12][1])*H-tor*0.35;
     const feet=[25,26,27,28,29,30,31,32].map(k=>[L[k][0]*W,L[k][1]*H]),fr2=(tor*0.4)**2,r0=tor*1.25,r1=tor*3.6;
     const h=new Float32Array(NB),pts=[];
-    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const j=y*W+x;if(Math.abs(B.g[j]-A.g[j])<24)continue;
+    for(let y=0;y<H;y++)for(let x=0;x<W;x++){const j=y*W+x;if(Math.abs(B.g[j]-A.g[j]-dm)<thr)continue;
       const dx=x-sx,dy=y-sy,r=Math.hypot(dx,dy);if(r<r0||r>r1)continue;
       if(x>bx0&&x<bx1&&y>by0&&y<by0+tor*1.6)continue; // ลำตัว
       let f=false;for(const q of feet)if((x-q[0])**2+(y-q[1])**2<fr2){f=true;break}if(f)continue; // เท้า
@@ -365,7 +383,7 @@ function clubPath(F,t0,t1){
     if(bv<3)continue;
     const sel=pts.filter(p=>{let d=Math.abs(p[0]-best);d=Math.min(d,NB-d);return d<=1}).sort((p,q)=>p[1]-q[1]);
     const q=sel[Math.min(sel.length-1,Math.floor(sel.length*0.9))][1];let cs=0,sn=0;for(const p of sel){cs+=Math.cos(p[2]);sn+=Math.sin(p[2])}const aa=Math.atan2(sn,cs);
-    raw.push({t:B.t,x:(sx+Math.cos(aa)*q)/W,y:(sy+Math.sin(aa)*q)/H,tor:tor/W});hist.push([B.t,(aa+Math.PI)/(2*Math.PI)*NB]);
+    raw.push({t:B.t,x:R.x+(sx+Math.cos(aa)*q)/W*R.w,y:R.y+(sy+Math.sin(aa)*q)/H*R.h,tor:tor/W*R.w});hist.push([B.t,(aa+Math.PI)/(2*Math.PI)*NB]);
   }
   const med=arr=>arr.slice().sort((a,b)=>a-b)[arr.length>>1];
   const keep=raw.filter((p,i)=>{const nb=raw.slice(Math.max(0,i-2),i+3);if(nb.length<3)return true;
